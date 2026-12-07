@@ -1,0 +1,343 @@
+#!/bin/sh
+# aidlc-hook.sh <agent> <event> — the ONE entry point every AI coding agent calls.
+#
+#   agent: claude | gemini | codex | cursor | copilot
+#   event: prompt | pre-edit | pre-shell | post-edit | stop
+#
+# It translates the agent's hook payload into the canonical (Claude-Code-shaped) JSON the
+# guardrail scripts were built and tested against, runs the guardrails this project switched on
+# in aidlc.yaml, combines their answers, and translates the decision back into what that agent
+# understands. The guardrails themselves never learn which agent called them.
+#
+# Design and the full mapping tables: docs/ARCHITECTURE.md, section 3.
+# POSIX sh + awk + git. No jq, node or python: a hook must run on a bare developer machine.
+
+set -u
+AGENT=${1:-claude}; EVENT=${2:-}
+case "$0" in */*) HOOKDIR=${0%/*} ;; *) HOOKDIR=. ;; esac
+RAW=$(cat)
+. "$HOOKDIR/aidlc-config.sh"
+
+# Process start-up is the whole cost of a hook (30-400 ms each on Windows, depending on the
+# machine's antivirus), so the payload is read in ONE awk pass and everything after it uses
+# shell built-ins. Add a process to this file only with a reason.
+
+# ---------------------------------------------------------------- JSON helpers (for script output)
+# jf <key> [json] : the first STRING value of "key", unescaped.
+jf() {
+  printf '%s' "${2-$RAW}" | awk -v key="\"$1\"" '
+    BEGIN { RS = "\001" }
+    {
+      s = $0
+      while ((p = index(s, key)) > 0) {
+        s = substr(s, p + length(key))
+        if (match(s, /^[ \t\r\n]*:[ \t\r\n]*"/)) { s = substr(s, RLENGTH + 1); found = 1; break }
+      }
+      if (!found) exit
+      out = ""; n = length(s)
+      for (i = 1; i <= n; i++) {
+        c = substr(s, i, 1)
+        if (c == "\"") break
+        if (c == "\\") {
+          i++; d = substr(s, i, 1)
+          if (d == "n") out = out "\n"; else if (d == "t") out = out "\t"; else if (d == "r") out = out ""
+          else if (d == "u") { out = out "?"; i += 4 } else out = out d
+        } else out = out c
+      }
+      printf "%s", out
+    }'
+}
+# esc <text> : JSON string body (backslash, quote, control characters).
+esc() { printf '%s' "$1" | awk 'BEGIN { RS = "\001" } { gsub(/\\/, "\\\\"); gsub(/"/, "\\\""); gsub(/\t/, "\\t"); gsub(/\r/, ""); gsub(/\n/, "\\n"); printf "%s", $0 }'; }
+
+# ---------------------------------------------------------------- normalise the payload (one awk)
+# Sets SESSION CWD PROMPT COMMAND TOOL FILES STOP_ACTIVE, their JSON-escaped E_* twins, NOW and
+# KEY (the dedupe hash). Copilot sends tool arguments as a JSON *string* (toolArgs), which is
+# decoded and searched first; Codex edits arrive as one apply_patch naming every file.
+eval "$(printf '%s' "$RAW" | awk -v ev="$EVENT" '
+  function getv(s, key,   p, found, out, n, i, c, d) {
+    key = "\"" key "\""; found = 0
+    while ((p = index(s, key)) > 0) {
+      s = substr(s, p + length(key))
+      if (match(s, /^[ \t\r\n]*:[ \t\r\n]*"/)) { s = substr(s, RLENGTH + 1); found = 1; break }
+    }
+    if (!found) return ""
+    out = ""; n = length(s)
+    for (i = 1; i <= n; i++) {
+      c = substr(s, i, 1)
+      if (c == "\"") break
+      if (c == "\\") { i++; d = substr(s, i, 1)
+        if (d == "n") out = out "\n"; else if (d == "t") out = out "\t"; else if (d == "r") out = out ""
+        else if (d == "u") { out = out "?"; i += 4 } else out = out d
+      } else out = out c
+    }
+    return out
+  }
+  function first(s, keys,   k, n, i, v) { n = split(keys, k, " "); for (i = 1; i <= n; i++) { v = getv(s, k[i]); if (v != "") return v } return "" }
+  function sq(v) { gsub(/\047/, "\047\\\047\047", v); return "\047" v "\047" }
+  function je(v) { gsub(/\\/, "\\\\", v); gsub(/"/, "\\\"", v); gsub(/\t/, "\\t", v); gsub(/\r/, "", v); gsub(/\n/, "\\n", v); return v }
+  function hash(s,   h, i) { h = 5381; for (i = 1; i <= length(s); i++) h = (h * 33 + index(" !#$%&()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[]^_`abcdefghijklmnopqrstuvwxyz{|}~", substr(s, i, 1))) % 2147483647; return h }
+  BEGIN { RS = "\001" }
+  {
+    raw = $0; src = raw
+    a = getv(raw, "toolArgs"); if (a ~ /^[ \t\r\n]*\{/) src = a
+    session = first(raw, "session_id sessionId conversation_id")
+    cwd = getv(raw, "cwd"); gsub(/\\/, "/", cwd)
+    prompt = getv(raw, "prompt")
+    command = getv(src, "command")
+    tool = first(raw, "tool_name toolName")
+    stop = (raw ~ /"stop_hook_active"[ \t]*:[ \t]*true/ || raw ~ /"loop_count"[ \t]*:[ \t]*[1-9]/) ? "true" : "false"
+    files = ""
+    if (ev == "pre-edit" || ev == "post-edit") {
+      if (tool == "apply_patch" || command ~ /^\*\*\* Begin Patch/) {
+        n = split(command, L, "\n")
+        for (i = 1; i <= n; i++) if (L[i] ~ /^\*\*\* (Add File|Update File|Delete File|Move to): /) {
+          f = L[i]; sub(/^\*\*\* [A-Za-z ]+: /, "", f); sub(/\r$/, "", f); files = files (files == "" ? "" : "\n") f }
+        command = ""
+      } else files = first(src, "file_path filePath path absolute_path target_file")
+      gsub(/\\/, "/", files)
+    }
+    # Fast-path signals. RISKY: the command touches something the destructive guard cares about
+    # (the same word list as the fast path inside bash-guard.sh); everything else - builds, tests, ls,
+    # cat, grep - is answered without starting another process. DESTR: the prompt contains a
+    # deleting verb, the only prompts the intent guard can refuse.
+    lc = tolower(command)
+    risky = (lc ~ /(^|[^a-z])(rm|rd|rmdir|del|erase|ri|remove-item|find|git|tee|sed|cp|mv|copy|move|ren|rename-item|move-item|copy-item|set-content|add-content|out-file|new-item|ni|sc|ac|install|ln|truncate|dd|touch|chmod|python3?|py|node|perl|ruby|mkfs[.a-z0-9]*|format|format-volume|diskpart|clear-disk|initialize-disk|remove-partition|shutdown|stop-computer|restart-computer|terraform|helm|kubectl|az|gh|sqlcmd|psql|mysql|sqlite3|invoke-sqlcmd|osql|curl|wget|invoke-webrequest|iwr|invoke-restmethod|irm|https?|powershell|pwsh|bash|sh|cmd)([^a-z]|$)/ || lc ~ />/) ? 1 : 0
+    # Build tools only matter for the sub-commands bash-guard.sh acts on: dotnet ef / new,
+    # (p)npm/yarn publish, ng / npx generate. dotnet build, npm test, ng serve stay fast.
+    if (lc ~ /(^|[^a-z])dotnet[ \t]+(ef|new)([^a-z]|$)/ || lc ~ /(^|[^a-z])(npm|pnpm|yarn)[ \t]+(un)?publish/ || lc ~ /(^|[^a-z])(ng|npx)[ \t].*(generate|[ \t]g[ \t])/) risky = 1
+    # One read-only command on its own (no ; & | < > ` $( chaining) is safe whatever its verb.
+    if (risky && lc !~ /[;&|<>`]|\$\(/) {
+      if (lc ~ /^[ \t]*git[ \t]+(status|diff|log|show|blame|rev-parse|ls-files|ls-tree|describe|shortlog|grep|fetch|cat-file|reflog|whatchanged|config[ \t]+--get|branch[ \t]*$|branch[ \t]+(-a|-r|-v|-vv|--list|--show-current))([ \t]|$)/) risky = 0
+      else if (lc ~ /^[ \t]*find[ \t]/ && lc !~ /-(delete|exec|execdir|ok|okdir|fprint)/) risky = 0
+      else if (lc ~ /^[ \t]*sed[ \t]/ && lc !~ /(^|[ \t])(-i|--in-place)/) risky = 0
+    }
+    destr = (tolower(prompt) ~ /(delete|remove|wipe|erase|destroy|nuke|purge|trash|get rid of|blow away|clear out|clean out|drop|rm -|reset|force|truncate|format)/) ? 1 : 0
+    print "RISKY=" risky; print "DESTR=" destr
+    srand(); now = srand()
+    ks = (ev == "stop") ? session : ""
+    print "SESSION=" sq(session); print "CWD=" sq(cwd); print "PROMPT=" sq(prompt)
+    print "COMMAND=" sq(command); print "TOOL=" sq(tool); print "FILES=" sq(files); print "STOP_ACTIVE=" stop
+    print "E_SESSION=" sq(je(session)); print "E_CWD=" sq(je(cwd)); print "E_PROMPT=" sq(je(prompt)); print "E_COMMAND=" sq(je(command))
+    print "NOW=" now; print "KEY=" hash(ev "|" ks "|" files "|" command "|" prompt "|" stop)
+  }')"
+
+PROJECT=${CLAUDE_PROJECT_DIR:-${CURSOR_PROJECT_DIR:-${GEMINI_PROJECT_DIR:-}}}
+[ -n "$PROJECT" ] || PROJECT=$(cd "${CWD:-.}" 2>/dev/null && git rev-parse --show-toplevel 2>/dev/null || pwd)   # Codex, Copilot
+case "$PROJECT" in *\\*) PROJECT=$(printf '%s' "$PROJECT" | tr '\\' '/') ;; esac
+[ -n "$CWD" ] || { CWD="$PROJECT"; E_CWD=$(esc "$CWD"); }
+export CLAUDE_PROJECT_DIR="$PROJECT"       # the guardrail scripts read this name
+
+abspath() {  # abspath <path> : anchored at the hook's cwd when relative (sets AP, no subshell)
+  case "$1" in /*|[A-Za-z]:/*) AP=$1 ;; "") AP="" ;; *) AP="$CWD/$1" ;; esac
+}
+# Canonical event names are Claude Code's, never the bare words "prompt"/"command": the scripts
+# find fields by searching for "key", and a VALUE spelled like a key would be found first.
+case "$EVENT" in prompt) EVN=UserPromptSubmit ;; pre-*) EVN=PreToolUse ;; post-edit) EVN=PostToolUse ;; stop) EVN=Stop ;; *) EVN=Unknown ;; esac
+
+DENY=""; ASK=""; CTX=""; BLOCK=""; SYS=""
+if [ -d "$PROJECT/.git" ]; then GITDIR="$PROJECT/.git"
+else GITDIR=$(git -C "$PROJECT" rev-parse --absolute-git-dir 2>/dev/null || echo ""); fi
+SID=${SESSION:-nosession}
+EDITS="$GITDIR/aaid-edits"
+
+# ---------------------------------------------------------------- fast paths: nothing to check
+# Most hook calls concern nothing a guardrail looks at. They are answered here, before the
+# configuration is read or any guardrail process is started.
+FAST=""
+case "$EVENT" in
+  pre-shell) [ "$RISKY" = 1 ] || FAST=1 ;;                       # build, test, ls, cat, grep ...
+  stop)      # Nothing edited this session, or nothing since the last clean stop.
+             if [ ! -f "$EDITS/$SID.txt" ]; then FAST=1
+             elif [ -f "$EDITS/$SID.stopok" ]; then FAST=1; fi ;;   # removed by every new edit
+esac
+
+if [ -z "$FAST" ]; then
+aidlc_load "$CWD"
+aidlc_export      # the guardrail scripts started below reuse this parse instead of repeating it
+fi
+
+# ---------------------------------------------------------------- run guardrails, combine answers
+append() { eval "_cur=\$$1"; if [ -n "$_cur" ]; then eval "$1=\"\$_cur
+
+\$2\""; else eval "$1=\"\$2\""; fi; }
+collect() {  # collect <script output>
+  _o=$1; [ -n "$_o" ] || return 0
+  case "$_o" in
+    *'"permissionDecision":"deny"'*) [ -n "$DENY" ] || DENY=$(jf permissionDecisionReason "$_o") ;;
+    *'"permissionDecision":"ask"'*)  [ -n "$ASK" ]  || ASK=$(jf permissionDecisionReason "$_o") ;;
+  esac
+  case "$_o" in *'"additionalContext"'*) append CTX "$(jf additionalContext "$_o")" ;; esac
+  case "$_o" in *'"decision":"block"'*)  append BLOCK "$(jf reason "$_o")" ;; esac
+  case "$_o" in *'"systemMessage"'*)     append SYS "$(jf systemMessage "$_o")" ;; esac
+}
+run() {  # run <script> <payload>   (here-document: no extra process for the payload)
+  [ -f "$HOOKDIR/$1" ] || return 0
+  collect "$(sh "$HOOKDIR/$1" 2>/dev/null <<AIDLC_PAYLOAD
+$2
+AIDLC_PAYLOAD
+)"
+}
+canon_for() {  # canon_for <file-or-empty> -> CANON (built by assignment: no subshell)
+  case "$1" in *\"*) _f="" ;; *) _f=$1 ;; esac      # a quote in a path is not a path
+  CANON="{\"session_id\":\"$E_SESSION\",\"cwd\":\"$E_CWD\",\"hook_event_name\":\"$EVN\",\"tool_input\":{\"file_path\":\"$_f\",\"command\":\"$E_COMMAND\"},\"stop_hook_active\":$STOP_ACTIVE,\"prompt\":\"$E_PROMPT\"}"
+}
+
+# Story gate in "protected paths only" mode when the project switched guard_story off: the agent
+# still may not edit its own guardrails. bash-guard calls story-gate for shell writes and
+# inherits the same mode through the environment.
+if aidlc_guard_on guard_story; then AIDLC_SKIP_STORY=0; else AIDLC_SKIP_STORY=1; fi
+export AIDLC_SKIP_STORY
+
+NL='
+'
+# Built-in classifiers (no process): the same protected list story-gate.sh enforces, the
+# project's source extensions, and the config-like files a secret can hide in.
+is_protected() {
+  case "$1" in
+    */.claude/*|*/.githooks/*|*/.aaid-story|*/azure-pipelines*.yml|*/CODEOWNERS|*/.gitattributes|*/.aidlc/*|*/aidlc.yaml|*/.gemini/settings.json|*/.codex/*|*/.cursor/hooks.json|*/.github/hooks/*|*/.github/workflows/*|*/.gitlab-ci.yml|*/imark-aidlc/policy.yaml) return 0 ;;
+  esac
+  aidlc_is_protected_extra "$1"
+}
+file_ext() { _b=${1##*/}; case "$_b" in *.*) EXTN=${_b##*.} ;; *) EXTN="" ;; esac
+  case "$EXTN" in *[A-Z]*) EXTN=$(printf '%s' "$EXTN" | tr 'A-Z' 'a-z') ;; esac; }
+is_source() { file_ext "$1"; [ -n "$EXTN" ] && case " $AIDLC_SOURCE_EXT " in *" $EXTN "*) return 0 ;; esac; return 1; }
+is_scannable() {   # source, or a file a credential is typically pasted into
+  is_source "$1" && return 0
+  case "$EXTN" in json|yaml|yml|xml|properties|env|config|ini|toml|conf|cfg|sh|ps1|psm1|bat|cmd|tf|tfvars|sql|pem|key|pfx|npmrc|pypirc) return 0 ;; esac
+  case "${1##*/}" in .env*|*.env|Dockerfile|docker-compose*|.npmrc|.pypirc) return 0 ;; esac
+  return 1
+}
+
+# The prompt reminder depends only on the branch, its story and the session's edits, so it is
+# reused until one of them changes (or 10 minutes pass) instead of recomputed on every prompt.
+prompt_context() {
+  C="$GITDIR/aidlc-cache/prompt-$SID"
+  if [ -n "$GITDIR" ] && [ -f "$C" ]; then
+    _ok=1; T0=0; [ -f "$C.t" ] && read -r T0 < "$C.t"
+    [ $((NOW - ${T0:-0})) -lt 600 ] || _ok=0
+    [ "$GITDIR/HEAD" -nt "$C" ] && _ok=0
+    [ -f "$EDITS/$SID.txt" ] && [ "$EDITS/$SID.txt" -nt "$C" ] && _ok=0
+    W="${AIDLC_PLANNING_ROOT:-$PROJECT}/$AIDLC_WORK_DIR"
+    if [ $_ok = 1 ] && [ -d "$W" ]; then
+      [ "$W" -nt "$C" ] && _ok=0
+      for _s in "$W"/*/*.md "$PROJECT/.aaid-story"; do [ -f "$_s" ] && [ "$_s" -nt "$C" ] && { _ok=0; break; }; done
+    fi
+    if [ $_ok = 1 ]; then . "$C"; return 0; fi
+  fi
+  _before=$CTX; CTX=""
+  run prompt-gate.sh "$CANON"
+  if [ -n "$GITDIR" ]; then
+    mkdir -p "$GITDIR/aidlc-cache" 2>/dev/null && { sqesc CTX; printf "CTX='%s'\n" "$SQ" > "$C"; echo "$NOW" > "$C.t"; }
+  fi
+  [ -n "$_before" ] && CTX="$_before
+
+$CTX"
+  return 0
+}
+
+dispatch() {
+  set -f   # file paths are data, never globs
+  case "$EVENT" in
+    prompt)
+      canon_for ""
+      [ "$DESTR" = 1 ] && aidlc_guard_on guard_intent && run intent-guard.sh "$CANON"
+      [ -z "$BLOCK" ] && aidlc_guard_on guard_prompt_context && prompt_context
+      ;;
+    pre-edit)
+      { aidlc_guard_on guard_story || aidlc_guard_on guard_protected; } || return 0
+      _ifs=$IFS; IFS=$NL
+      for f in $FILES; do
+        IFS=$_ifs; abspath "$f"
+        # Only protected files and source files concern the story gate; docs, images, notes pass.
+        if is_protected "$AP" || { aidlc_guard_on guard_story && is_source "$AP"; }; then
+          canon_for "$AP"; run story-gate.sh "$CANON"
+          [ -n "$DENY" ] && break
+        fi
+      done; IFS=$_ifs ;;
+    pre-shell)
+      canon_for ""
+      aidlc_guard_on guard_destructive && run bash-guard.sh "$CANON" ;;
+    post-edit)
+      _ifs=$IFS; IFS=$NL
+      for f in $FILES; do
+        IFS=$_ifs; abspath "$f"
+        # Edit log (what track-edit.sh did, without the process): the stop gates read it.
+        if [ -n "$GITDIR" ]; then
+          [ -d "$EDITS" ] || mkdir -p "$EDITS" 2>/dev/null
+          printf '%s\n' "$AP" >> "$EDITS/$SID.txt" 2>/dev/null
+          [ -f "$EDITS/$SID.stopok" ] && rm -f "$EDITS/$SID.stopok"   # the next stop must check again
+        fi
+        # Security at edit time only where a secret or an injection can live. Everything is still
+        # scanned at commit (fixed point 3) and in CI (fixed point 4).
+        if aidlc_guard_on guard_security_edit && is_scannable "$AP"; then
+          canon_for "$AP"; run security-check.sh "$CANON"
+        fi
+      done; IFS=$_ifs ;;
+    stop)
+      canon_for ""
+      aidlc_guard_on guard_doc && run doc-stop-gate.sh "$CANON"
+      aidlc_guard_on guard_quality && run quality-gate.sh "$CANON"
+      # Nothing owed: remember it, so the next stop without new edits is answered instantly.
+      [ -z "$BLOCK" ] && [ -d "$EDITS" ] && : > "$EDITS/$SID.stopok"
+      ;;
+    *) printf 'aidlc-hook: unknown event %s\n' "$EVENT" >&2 ;;
+  esac
+}
+
+# ---------------------------------------------------------------- duplicate invocations
+# Cursor and the Copilot CLI also run Claude Code's hooks, so one action can arrive twice (once
+# per format). The second invocation REPLAYS the first one's decision rather than skipping, so a
+# refusal can never be turned into an allow by arriving second. Post-edit is never deduplicated:
+# the stop gates rely on every edit being logged in order. The key (computed in the awk pass)
+# leaves session ids out - they differ between an agent's native and Claude-compatible payloads -
+# except at stop, whose gates are per-session.
+STATE=""
+sqesc() {  # sqesc <var> : value with ' escaped for single quotes, into SQ (built-ins only)
+  eval "_s=\$$1"; SQ=""
+  while :; do case "$_s" in *\'*) SQ="$SQ${_s%%\'*}'\''"; _s=${_s#*\'} ;; *) SQ="$SQ$_s"; break ;; esac; done
+}
+if [ -n "$GITDIR" ] && [ "$EVENT" != post-edit ] && [ -z "$FAST" ]; then
+  D="$GITDIR/aidlc-dedupe"; L="$D/$KEY"
+  [ -d "$D" ] || mkdir -p "$D" 2>/dev/null
+  if [ -d "$L" ]; then
+    T0=0; [ -f "$L/t" ] && read -r T0 < "$L/t"
+    [ $((NOW - ${T0:-0})) -gt 10 ] && rm -rf "$L"
+  fi
+  if mkdir "$L" 2>/dev/null; then
+    echo "$NOW" > "$L/t"; STATE="$L"
+    [ $((NOW % 50)) -eq 0 ] && find "$D" -mindepth 1 -maxdepth 1 -type d -mmin +5 -exec rm -rf {} + 2>/dev/null
+  else
+    w=0; lim=25; [ "$EVENT" = stop ] && lim=250
+    while [ ! -f "$L/out" ] && [ $w -lt $lim ]; do sleep 1; w=$((w + 1)); done
+    if [ -f "$L/out" ]; then . "$L/out"; REPLAYED=1; fi
+  fi
+fi
+
+if [ -z "${REPLAYED:-}" ] && [ -z "$FAST" ]; then
+  dispatch
+  if [ -n "$STATE" ]; then
+    { for _n in DENY ASK CTX BLOCK SYS; do sqesc "$_n"; printf "%s='%s'\n" "$_n" "$SQ"; done; } > "$STATE/out.tmp" && mv "$STATE/out.tmp" "$STATE/out"
+  fi
+fi
+
+# ---------------------------------------------------------------- answer in the agent's dialect
+# "ask" becomes "deny" wherever the agent cannot ask a person: an approval the agent can grant
+# itself is no approval. The reason tells the person to run or approve it themselves.
+ASK_AS_DENY="$ASK
+
+[aidlc] This needs a person's approval, and this agent cannot ask for it. If it is intended, run it
+yourself in your own terminal."
+
+E() { esc "$1"; }
+# One small adapter per agent turns the decision into that agent's JSON. A project carries only
+# the adapters of the agents it selected (.aidlc/hooks/adapters/<agent>.sh); the framework
+# itself keeps them in agents/<agent>/adapter.sh.
+ADAPTER="$HOOKDIR/adapters/$AGENT.sh"
+[ -f "$ADAPTER" ] || ADAPTER="$HOOKDIR/../agents/$AGENT/adapter.sh"
+if [ -f "$ADAPTER" ]; then
+  . "$ADAPTER"; aidlc_answer
+else
+  printf 'aidlc-hook: unknown agent %s (no adapter installed - add it with aidlc init)\n' "$AGENT" >&2
+fi
+exit 0

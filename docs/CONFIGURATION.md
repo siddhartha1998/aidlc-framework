@@ -1,0 +1,257 @@
+# Configuration reference — `aidlc.yaml`
+
+Each repository's settings live in one file, `aidlc.yaml`, at the repository root. `aidlc init`
+writes it from the wizard answers, and every hook, workflow, git hook and CI step reads it.
+
+- **Format:** flat `key: value` lines and `#` comments. There is no nesting, no lists in
+  brackets and no anchors, so POSIX `sh` can read it with no `yq`, `jq`, node or python.
+  Lists are space-separated.
+- **Lookup, layered:** hooks read **every** `aidlc.yaml` from the filesystem root down to the
+  file being edited, outer first, so the nearest file wins key by key. A combined project keeps
+  the shared settings (agents, guardrails, ids, planning) at the root and only what differs per
+  part (`stacks`, `build_cmd`, `test_cmd`, `source_extensions`, …) in `backend/aidlc.yaml` and
+  `frontend/aidlc.yaml`. `planning_root` resolves against the file that sets it. A key missing
+  everywhere takes the default shown below.
+- **Protection:** the agent cannot edit `aidlc.yaml`; it is a guardrail file. People change it
+  by PR, reviewed by Platform (see branch policy in [ADOPTION.md](ADOPTION.md)).
+- **Defaults are safe:** a guardrail key missing from an older file means **on**, never off.
+
+Loader: `.aidlc/hooks/aidlc-config.sh` (`aidlc_load`). Variables are exported as `AIDLC_<KEY>`.
+
+---
+
+## 1. Modes
+
+| Key | Values | Default | Read by | Meaning |
+|---|---|---|---|---|
+| `gate_mode` | `observe` · `warn` · `enforce` | `enforce` (`init` writes `observe` for an existing repo) | story-gate, bash-guard (story part), doc-stop-gate | **Process** gates only. `observe` logs to `.git/aidlc-audit.log`; `warn` asks the developer; `enforce` refuses. Protected-file and destructive-command guards always enforce. |
+| `security_mode` | `warn` · `enforce` | `enforce` | security-check (fixed points 1–2), quality-gate | `warn` reports findings without blocking the agent. Pre-commit and CI always enforce. |
+| `trace_mode` | `off` · `warn` · `enforce` | `warn` | trace-check, CI | AC → test case → test code. `enforce` fails the PR on any gap. |
+
+## 2. Project identity
+
+| Key | Type | Default | Example | Read by |
+|---|---|---|---|---|
+| `project_name` | string | folder name | `fewa-gateway` | standards docs, workflows, PR titles |
+| `stacks` | list | detected | `dotnet node` | code-standard, pre-commit, CI, trace-check (picks `.aidlc/stacks/<name>.conf`) |
+| `agents` | list | detected, else `claude` | `claude codex cursor` | `aidlc init` / `sync` / `doctor` (which hook configs to generate and check) |
+| `ci_provider` | `azure` · `github` · `gitlab` · `none` | detected | `azure` | `init` (pipeline template), `doctor` |
+| `default_branch` | string | detected from `origin/HEAD` | `main` | create-pr, CI, standards |
+| `ado_org` | URL | empty | `https://dev.azure.com/imarkdevops` | create-pr, sprint-plan, standup, status-report (`az boards` / `az repos`) |
+| `ado_project` | string | empty | `fewaTMSv3` | same |
+| `structure` | `single` · `combined` | detected | `combined` | `init`, `doctor` |
+| `layout` | `single` · `monorepo` · `workspace` | detected | `workspace` | `init`, `doctor`, `sync` (workspace: every part is its own repo and is checked/synced too) |
+| `parts` | list of `folder=role` | detected | `backend=backend frontend=frontend` | `init`, `doctor`, `sync`, AGENTS.md parts table |
+| `part_role` | `backend` · `frontend` · `fullstack` | detected | `backend` | AGENTS.md, workflows (which kind of code this repo/part holds) |
+| `frameworks` | list | detected | `angular` | CODE-STANDARD sections, AGENTS.md |
+| `process_ba` · `process_qa` · `process_dev` · `process_pm` · `process_ops` | `on` · `off` | `on` | `process_pm: off` | `init` and `sync`: which workflows and templates are generated and vendored |
+| `standard_git` · `standard_code` · `standard_security` | `on` · `off` | `on` | `standard_code: off` | `init` (which documents, hooks and configs are generated), `doctor` |
+
+## 3. Where artifacts live
+
+All paths are relative to the **planning root**. `planning_root` itself is relative to the
+directory that holds `aidlc.yaml`.
+
+| Key | Default | DataPlane-style workspace | Read by |
+|---|---|---|---|
+| `planning_root` | `.` | `..` (service cloned inside the planning repo) | every gate, trace-check, workflows |
+| `repo_role` | *(unset)* | `planning` | prompt-gate: set it in the aidlc.yaml of a **separate planning repo** (workspace layout) so the agent there is told it holds no service code. Never set it in a repo that has code. |
+| `work_dir` | `docs/work` (`init` default; loader fallback `aaid_artifacts/implementation`) | `aaid_artifacts/implementation` | story-gate, doc-stop-gate, prompt-gate, trace-check |
+| `templates_dir` | `docs/templates` | `aaid_artifacts/templates` | story-gate (compares against the template), workflows |
+| `planning_dir` | `docs/planning` | `aaid_artifacts/planning` | import-sources (`sources/`), write-brd (`brd.md`), write-prd (`prd.md`), trace-check --plan, requirements-from-code, threat-model, sprint-plan |
+| `adr_dir` | `docs/adr` | `docs/adr` (per service) | write-adr, explain-change, code-reviewer |
+| `release_dir` | `docs/releases` | `docs/releases` | release-plan, go-live-check |
+| `incident_dir` | `docs/incidents` | `docs/incidents` | incident |
+| `memory_file` | `docs/memory.md` | `.aaid/memory.md` | remember, explain-change, code-reviewer, every agent via `AGENTS.md` |
+| `planning_marker` | — | — | legacy name for `work_dir`, still read |
+
+## 4. Work items and branches
+
+| Key | Type | Default | Example | Read by |
+|---|---|---|---|---|
+| `id_regex` | ERE | `[A-Za-z]+-[0-9]+(-[0-9]+)*` | ADO `[0-9]{3,}` · Jira `[A-Z][A-Z0-9]+-[0-9]+` | every gate, trace-check `--branch`, commit-msg |
+| `id_shape_types` | `yes` · `no` | `yes` | `no` | issue-type: `yes` treats `E-03` as an Epic and `E-03-06` as a Story (DataPlane). Set `no` for Jira/ADO IDs so the branch prefix decides the type. |
+
+Branch names are `<prefix>/<ID>-<slug>`. The prefix table is in
+[SDLC-PHASES.md §6](SDLC-PHASES.md#6-shared-vocabulary).
+
+## 5. What the gates look at
+
+| Key | Type | Default | Example | Read by |
+|---|---|---|---|---|
+| `source_extensions` | list (no dots) | union of the selected stacks' `extensions` | `cs csproj sql ts html scss` | story-gate, bash-guard, doc-check, prompt-gate |
+| `feature_source_pattern` | path with `{area}` | empty (gate off) | `src/app/features/{area}/` | doc-stop-gate, doc-check. Set it **empty on purpose** to turn the feature-document gate off. |
+| `feature_doc_path` | path with `{area}` | `docs/features/{area}.md` | | doc-stop-gate, document-change |
+| `max_tracked_delete` | int | `20` | `5` | bash-guard: a recursive delete of more tracked files is refused; fewer are asked about |
+| `protected_paths` | glob list | empty | `deploy/prod/* config/secrets/*` | story-gate, bash-guard: paths the agent may never modify, **in addition** to the built-in guardrail files |
+| `high_risk_paths` | glob list | empty | `src/**/Auth/** **/Migrations/** **/Payments/**` | create-pr, story-complete (security-reviewer mandatory), CODEOWNERS / required reviewers |
+
+## 6. Quality thresholds
+
+| Key | Type | Default | Read by |
+|---|---|---|---|
+| `p1_min_acs` | int | `3` | write-story, review-artifact, refine-backlog: Definition of Ready for P1 stories |
+| `trace_test_globs` | glob list | stack defaults (`tests/* *Tests.cs *.spec.ts *_test.py …`) | trace-check `--tests`: which files count as test code |
+
+## 7. Commands
+
+Workflows run these and never guess. If a command is empty, the workflow uses the selected
+stacks' `.conf` values, then asks.
+
+| Key | Example (dotnet) | Example (node) | Example (python) |
+|---|---|---|---|
+| `build_cmd` | `dotnet build` | `npm run build` | `python -m compileall -q .` |
+| `test_cmd` | `dotnet test` | `npm test` | `pytest` |
+| `e2e_cmd` | | `npx playwright test` | `pytest tests/e2e` |
+
+Formatting and linting are not set here: the quality gate, pre-commit and CI use the per-file `format_check` / `lint_cmd` from each stack's `.conf` through
+`code-standard.sh`, so only the changed files are checked.
+
+## 8. Guardrail switches
+
+Each value is `on` or `off`, and the wizard asks about every one. A missing key means `on`.
+
+| Key | Guardrail | Event | Default |
+|---|---|---|---|
+| `guard_destructive` | destructive-command guard: `rm -rf`, force push, history rewrite, DB drop, mass delete over `max_tracked_delete` | pre-shell | on |
+| `guard_intent` | refuse prompts like "delete the whole repo / database" | prompt | on |
+| `guard_story` | no acceptance criteria (or bug symptom, or research question) → no generated source | pre-edit, shell writes | on |
+| `guard_protected` | the agent may not edit `.aidlc/`, `aidlc.yaml`, agent hook configs, `.githooks/`, CI files, `CODEOWNERS`, `.aaid-story` | pre-edit, pre-shell | on, and **forced on** while any other guard is on |
+| `guard_prompt_context` | restate the branch's work-item type, story status and next step on every prompt | prompt | on |
+| `guard_doc` | the feature document must be newer than the feature code before the agent's turn ends | stop | on |
+| `guard_security_edit` | security standard after every agent edit (fixed point 1) | post-edit | on |
+| `guard_quality` | code + security standard on the edited files at end of turn (fixed point 2) | stop | on |
+| `hook_pre_commit` | `.githooks/pre-commit`: code + security standard on staged files (fixed point 3) | git | on |
+| `hook_commit_msg` | `.githooks/commit-msg`: Conventional Commits + work-item ID | git | on |
+
+Example:
+
+```yaml
+gate_mode: warn
+guard_doc: off              # this repo documents in docs/architecture/ instead
+hook_commit_msg: on
+```
+
+### `AIDLC_LOCKED_GUARDS`: org-wide locks
+
+The platform team can lock guardrails **on**, whatever a project's `aidlc.yaml` says. Set the
+environment variable to a space-separated list of switch names:
+
+```json
+// Claude Code managed settings (generated by aidlc policy)
+{ "env": { "AIDLC_LOCKED_GUARDS": "guard_destructive guard_protected guard_security_edit" } }
+```
+
+For other agents, set it in the machine or user environment (an MDM-managed profile), and in
+the CI pipeline variables. A locked guard that `aidlc.yaml` turns off still runs, and `doctor`
+reports the conflict.
+
+### The machine policy file: org-wide locks for every agent
+
+The environment variable depends on how each agent is launched. The **machine policy file**
+does not. Every engine reads it on every check, for every agent and every project:
+
+| OS | Path (first found wins) |
+|---|---|
+| any | `$AIDLC_POLICY_FILE` |
+| Linux / macOS | `/etc/imark-aidlc/policy.yaml` |
+| Windows | `%ProgramData%\imark-aidlc\policy.yaml` |
+
+```yaml
+locked_guards: guard_destructive guard_protected guard_security_edit   # always on
+min_gate_mode: enforce        # observe < warn < enforce: a project's gate_mode is raised to this
+min_security_mode: enforce
+```
+
+Generate it, plus each agent's org-level hook config, with `aidlc policy` or the wizard's
+org-wide question (see [ADOPTION.md §4a](ADOPTION.md#4a-org-wide-locking-every-machine-every-agent-every-project)).
+It is a guardrail file: no agent may edit it.
+
+## 9. The exemption file `.aaid-story`
+
+It lives at the repository (service) root, is git-ignored, and **only a person writes it**.
+The agent is refused, and CI fails any PR that commits it. It has two forms:
+
+**ID override**: names the work item when the branch cannot. This is harmless and needs no
+expiry.
+
+```
+PAY-41
+```
+
+**Exemption**: stands every **process** gate down for a hotfix, build fix or spike. It must
+carry an expiry; an undated or expired exemption is ignored, and the agent is told why.
+
+```
+Hotfix for prod login outage, INC-4471
+expires: 2026-12-06
+```
+
+Security and code standards are never exempted.
+
+## 10. Stack files
+
+`.aidlc/stacks/<name>.conf` uses the same flat format. The keys are `name`, `detect`,
+`frameworks`, `extensions`, `test_globs`, `build_cmd`, `test_cmd`, `format_check`,
+`format_fix`, `lint_cmd`, `tool_probe`, `dep_scan`, `security_rules` and `standard_files`. See
+[ARCHITECTURE.md §4](ARCHITECTURE.md#4-languages-and-frameworks--the-stack-registry).
+
+`.aidlc/security-rules.txt` adds project rules to the security standard, one per line:
+
+```
+# SEV@@GLOBS@@FLAGS@@REGEX@@MESSAGE      SEV = BLOCK | WARN, FLAGS: i = ignore case, s = secret
+BLOCK@@*.cs@@@@LegacyCrypto\.@@Use the platform crypto service
+```
+
+## 11. A complete example
+
+```yaml
+# aidlc.yaml - written by aidlc init 0.3.0. The agent cannot edit this file; change it by PR.
+project_name: fewa-gateway
+stacks: dotnet node
+agents: claude codex cursor
+ci_provider: azure
+default_branch: master
+ado_org: https://dev.azure.com/imarkdevops
+ado_project: fewaTMSv3
+
+gate_mode: observe
+security_mode: enforce
+trace_mode: warn
+
+planning_root: .
+work_dir: docs/work
+templates_dir: docs/templates
+planning_dir: docs/planning
+adr_dir: docs/adr
+release_dir: docs/releases
+incident_dir: docs/incidents
+memory_file: docs/memory.md
+
+id_regex: [0-9]{3,}
+id_shape_types: no
+
+source_extensions: cs csproj sql ts html scss css json
+feature_source_pattern: src/app/features/{area}/
+feature_doc_path: docs/features/{area}.md
+max_tracked_delete: 20
+protected_paths: deploy/prod/*
+high_risk_paths: src/**/Auth/** **/Migrations/** **/Payments/** **/Crypto/**
+
+p1_min_acs: 3
+
+build_cmd: dotnet build
+test_cmd: dotnet test
+e2e_cmd:
+
+guard_destructive: on
+guard_intent: on
+guard_story: on
+guard_protected: on
+guard_prompt_context: on
+guard_doc: on
+guard_security_edit: on
+guard_quality: on
+hook_pre_commit: on
+hook_commit_msg: on
+```

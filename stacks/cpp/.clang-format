@@ -1,0 +1,7 @@
+# imark-aidlc baseline clang-format config
+BasedOnStyle: Google
+IndentWidth: 4
+ColumnLimit: 100
+AllowShortFunctionsOnASingleLine: Inline
+PointerAlignment: Left
+SortIncludes: true

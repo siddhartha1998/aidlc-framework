@@ -1,0 +1,9 @@
+# Shell scripts must keep LF on every OS: a CRLF checkout (core.autocrlf=true on Windows) breaks
+# POSIX sh with "$'\r': command not found". Windows launchers keep CRLF.
+*.sh            text eol=lf
+bin/aidlc       text eol=lf
+templates/pre-commit  text eol=lf
+templates/commit-msg  text eol=lf
+*.conf          text eol=lf
+*.cmd           text eol=crlf
+*.ps1           text eol=crlf

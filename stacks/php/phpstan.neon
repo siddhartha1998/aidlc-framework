@@ -1,0 +1,9 @@
+# imark-aidlc baseline PHPStan config. Raise the level as the codebase allows (max is 9).
+parameters:
+    level: 6
+    paths:
+        - src
+        - app
+    excludePaths:
+        - vendor
+    reportUnmatchedIgnoredErrors: false

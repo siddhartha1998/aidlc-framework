@@ -1,0 +1,1500 @@
+#!/bin/sh
+# aidlc — adopt the iMark AI-assisted development lifecycle in a new or existing project.
+#
+#   aidlc init   <dir> [--yes] [--dry-run]
+#                      [--structure single|combined] [--role backend|frontend|fullstack]
+#                      [--layout monorepo|workspace] [--parts backend=backend,frontend=frontend]
+#                      [--stack s1,s2] [--agents claude,gemini,codex,cursor,copilot]
+#                      [--ids ado|jira|dataplane] [--ci azure|github|gitlab|none] [--mode new|existing]
+#                      [--no-test | --no]   skip the self-test that runs after init
+#                      [--org-policy]       also generate org-wide policy files (aidlc-org-policy/)
+#   aidlc doctor <dir>
+#   aidlc selftest <dir>        prove every agent's guardrails answer (also runs at the end of init)
+#   aidlc sync   <dir>          refresh the vendored engine (.aidlc/) to this framework version
+#   aidlc policy <outdir>       org-wide (machine-level) lock + hook files per agent, for Platform to deploy
+#                [--agents a,b] [--lock "guard ..."] [--min-gate enforce] [--home <framework path>]
+#   aidlc version
+#
+# init is a wizard in seven steps, in SDLC order:
+#   1 project (structure, parts, stacks)   2 AI agents   3 BA process   4 QA process
+#   5 Dev process (+ PM, Release/Ops)      6 guardrails  7 git / code / security standards
+# Every "yes" generates DEFAULT files the team then edits to fit the project. Enter accepts the
+# recommendation; --yes takes every recommendation. Nothing is written until the summary is
+# confirmed. An existing file is never overwritten: where init cannot merge it writes
+# <file>.aidlc-proposed beside it. Re-running is harmless.
+#
+# Project structures:
+#   single     one repo, backend OR frontend (or a small full-stack app)
+#   combined   backend AND frontend together, either
+#                monorepo   one git repo, a folder per part            (backend/, frontend/)
+#                workspace  a planning repo at the root, each part its own git repo inside it
+#                           (the FewaTmsV3/DataPlane model)
+# POSIX sh + git. Uses python or node only to merge into an existing JSON settings file.
+
+set -u
+FW=$(cd "$(dirname "$0")/.." && pwd)
+VERSION=$(tr -d '\r' < "$FW/VERSION" 2>/dev/null || echo "0.0.0")
+HOOKS="$FW/engine"
+STACKS_DIR="$FW/stacks"
+ALL_AGENTS="claude gemini codex cursor copilot"
+
+say()  { printf '%s\n' "$*"; }
+rel()  { printf '%s' "$*" | sed "s|${R:-//none//}/||g"; }
+ok()   { printf '  [ok]    %s\n' "$(rel "$*")"; }
+add()  { printf '  [add]   %s\n' "$(rel "$*")"; }
+skip() { printf '  [keep]  %s\n' "$(rel "$*")"; }
+warn() { printf '  [warn]  %s\n' "$(rel "$*")"; WARNS=$((WARNS + 1)); }
+bad()  { printf '  [FAIL]  %s\n' "$(rel "$*")"; FAILS=$((FAILS + 1)); }
+die()  { printf 'aidlc: %s\n' "$*" >&2; exit 2; }
+WARNS=0; FAILS=0; DRY=no; YES=no
+
+# ---------------------------------------------------------------- components, fetched on demand
+# A lightweight install (install.sh) is a sparse git clone holding only bin/, engine/, context/
+# and the stack index. Everything else - an agent, a stack, a process, the standards, a CI
+# provider - is fetched the first time a project needs it. A full clone already has it all.
+ensure() {  # ensure <component path>
+  [ -e "$FW/$1" ] && return 0
+  if [ "$(git -C "$FW" config --get core.sparseCheckout 2>/dev/null)" = true ]; then
+    git -C "$FW" sparse-checkout add "$1" >/dev/null 2>&1
+    [ -e "$FW/$1" ] && { printf '  [fetch] %s\n' "$1" >&2; return 0; }
+    printf 'aidlc: could not fetch %s from the framework repository (offline? run: git -C %s pull)\n' "$1" "$FW" >&2
+  fi
+  return 1
+}
+
+# ---------------------------------------------------------------- file writing (never clobbers)
+write_new() {  # write_new <path> <content>
+  if [ -e "$1" ]; then skip "$1 (exists)"; return 1; fi
+  if [ "$DRY" = yes ]; then add "$1 (dry run)"; return 0; fi
+  mkdir -p "$(dirname "$1")"; printf '%s\n' "$2" > "$1"; add "$1"; return 0
+}
+copy_new() {  # copy_new <src> <dst>
+  if [ -e "$2" ]; then skip "$2 (exists)"; return 1; fi
+  if [ "$DRY" = yes ]; then add "$2 (dry run)"; return 0; fi
+  mkdir -p "$(dirname "$2")"; cp "$1" "$2"; add "$2"; return 0
+}
+propose() {  # propose <path> <content> : write it, or <path>.aidlc-proposed when the path is taken
+  if [ ! -e "$1" ]; then write_new "$1" "$2"; return; fi
+  if [ "$(cat "$1")" = "$2" ]; then ok "$1 (current)"; return; fi
+  write_new "$1.aidlc-proposed" "$2" >/dev/null && warn "$1 exists - merge $1.aidlc-proposed by hand"
+}
+render_new() {  # render_new <template> <dst> : render placeholders into a new file
+  if [ -e "$2" ]; then skip "$2 (exists)"; return 1; fi
+  if [ "$DRY" = yes ]; then add "$2 (dry run)"; return 0; fi
+  mkdir -p "$(dirname "$2")"; render "$1" > "$2"; add "$2"
+}
+sha() { tr -d '\r' < "$1" | { sha256sum 2>/dev/null || shasum -a 256; } | cut -c1-16; }   # CR-stripped: CI hashes the same way on CRLF checkouts
+json_tool() { for t in python3 python node; do command -v "$t" >/dev/null 2>&1 && "$t" --version >/dev/null 2>&1 && { echo "$t"; return; }; done; echo ""; }
+json_merge() {  # json_merge <file> <json-fragment> : deep-merge a fragment into an existing JSON file
+  T=$(json_tool)
+  if [ -z "$T" ] || [ "$DRY" = yes ]; then return 1; fi
+  if [ "$T" = node ]; then
+    node -e 'const fs=require("fs"),[f,frag]=process.argv.slice(1);const m=(a,b)=>{for(const k of Object.keys(b)){if(b[k]&&typeof b[k]==="object"&&!Array.isArray(b[k])&&a[k]&&typeof a[k]==="object"&&!Array.isArray(a[k]))m(a[k],b[k]);else a[k]=b[k];}return a};const j=JSON.parse(fs.readFileSync(f,"utf8"));fs.writeFileSync(f,JSON.stringify(m(j,JSON.parse(frag)),null,2)+"\n")' "$1" "$2"
+  else
+    "$T" -c 'import json,sys
+f,frag=sys.argv[1],sys.argv[2]
+def m(a,b):
+    for k,v in b.items():
+        if isinstance(v,dict) and isinstance(a.get(k),dict): m(a[k],v)
+        else: a[k]=v
+    return a
+j=json.load(open(f,encoding="utf-8")); m(j,json.loads(frag))
+open(f,"w",encoding="utf-8").write(json.dumps(j,indent=2)+"\n")' "$1" "$2"
+  fi
+}
+settings_json() {  # settings_json <path> <fragment> : new file, merge into existing, or propose
+  if [ ! -e "$1" ]; then write_new "$1" "$2"; return; fi
+  if grep -q 'aidlc-hook' "$1" 2>/dev/null; then ok "$1 already runs the AIDLC hooks"; return; fi
+  if json_merge "$1" "$2"; then add "$1: AIDLC hooks merged (everything else kept)"
+  else write_new "$1.aidlc-proposed" "$2" >/dev/null; warn "merge $1.aidlc-proposed into $1 by hand (no python/node found)"; fi
+}
+
+# render <template> : print it with every {{PLACEHOLDER}} substituted (values from the P_* vars)
+render() {
+  awk -v PROJECT="$P_PROJECT" -v DATE="$(date +%Y-%m-%d)" -v VERSION="$VERSION" -v STACKS="$P_STACKS" \
+      -v AGENTS="$P_AGENTS" -v DEFAULT_BRANCH="$P_BRANCH" -v ID_EXAMPLE="$P_ID_EXAMPLE" \
+      -v BRANCH_EXAMPLE="$P_BRANCH_EXAMPLE" -v BUILD_CMD="$P_BUILD" -v TEST_CMD="$P_TEST" \
+      -v SECTIONS="$P_SECTIONS_FILE" -v WFINDEX="$P_WF_INDEX_FILE" -v GUARDS="$P_GUARDS_FILE" '
+    function slurp(f,   l, s) { s = ""; while ((getline l < f) > 0) s = s l "\n"; close(f); return s }
+    # Literal replacement: gsub() would read "&" in a value (build commands: "a && b") as
+    # "the matched text".
+    function lit(s, ph, val,   out, p) {
+      out = ""
+      while ((p = index(s, ph)) > 0) { out = out substr(s, 1, p - 1) val; s = substr(s, p + length(ph)) }
+      return out s
+    }
+    $0 == "{{STACK_SECTIONS}}"  { printf "%s", slurp(SECTIONS); next }
+    $0 == "{{WORKFLOW_INDEX}}"  { printf "%s", slurp(WFINDEX); next }
+    $0 == "{{GUARDS_TABLE}}"    { printf "%s", slurp(GUARDS); next }
+    {
+      s = $0
+      s = lit(s, "{{PROJECT}}", PROJECT);   s = lit(s, "{{DATE}}", DATE);     s = lit(s, "{{VERSION}}", VERSION)
+      s = lit(s, "{{STACKS}}", STACKS);     s = lit(s, "{{AGENTS}}", AGENTS); s = lit(s, "{{DEFAULT_BRANCH}}", DEFAULT_BRANCH)
+      s = lit(s, "{{ID_EXAMPLE}}", ID_EXAMPLE); s = lit(s, "{{BRANCH_EXAMPLE}}", BRANCH_EXAMPLE)
+      s = lit(s, "{{BUILD_CMD}}", BUILD_CMD);   s = lit(s, "{{TEST_CMD}}", TEST_CMD)
+      if (index(s, "{{GUARDS_TABLE}}")) { s = lit(s, "{{GUARDS_TABLE}}", ""); printf "%s", slurp(GUARDS) }
+      print s
+    }' "$1"
+}
+
+# ---------------------------------------------------------------- the wizard's question helpers
+TTY=""
+can_ask() { [ "$YES" = no ] && [ -n "$TTY" ]; }
+step() { STEPN=$((STEPN + 1)); can_ask && printf '\n== Step %s of 7 - %s\n' "$STEPN" "$1" > "$TTY"; return 0; }
+note() { can_ask && printf '   %s\n' "$*" > "$TTY"; return 0; }
+ask() {  # ask <VAR> <question> <default>
+  if can_ask; then
+    printf '  ? %s [%s]: ' "$2" "$3" > "$TTY"; read -r _a < "$TTY" || _a=""
+    [ -n "$_a" ] || _a="$3"
+  else _a="$3"; fi
+  eval "$1=\$_a"
+}
+ask_yn() {  # ask_yn <VAR> <question> <yes|no> [one-line why] -> VAR = on | off
+  d=$3
+  if can_ask; then
+    [ -n "${4:-}" ] && printf '    %s\n' "$4" > "$TTY"
+    while :; do
+      printf '  ? %s [%s]: ' "$2" "$([ "$d" = yes ] && echo Y/n || echo y/N)" > "$TTY"; read -r _a < "$TTY" || _a=""
+      case "${_a:-$d}" in [Yy]*) eval "$1=on"; break ;; [Nn]*) eval "$1=off"; break ;; esac
+    done
+  else
+    if [ "$d" = yes ]; then eval "$1=on"; else eval "$1=off"; fi
+  fi
+}
+ask_choice() {  # ask_choice <VAR> <question> <default> <choice...>
+  _var=$1; _q=$2; _d=$3; shift 3
+  while :; do
+    ask "$_var" "$_q ($(printf '%s' "$*" | tr ' ' '/'))" "$_d"
+    eval "_v=\$$_var"
+    for _c in "$@"; do [ "$_v" = "$_c" ] && return 0; done
+    can_ask || die "'$_v' is not one of: $*"
+    printf '    choose one of: %s\n' "$*" > "$TTY"
+  done
+}
+
+# ---------------------------------------------------------------- stack registry
+conf_get() { sed -n "s/^[[:space:]]*$2[[:space:]]*:[[:space:]]*//p" "$1" | head -1 | tr -d '\r'; }
+stack_conf() { ensure "stacks/$1" >/dev/null 2>&1; [ -f "$STACKS_DIR/$1/stack.conf" ] && printf '%s' "$STACKS_DIR/$1/stack.conf"; }
+# stacks/index.txt (name|detect|frameworks) lets init detect every stack while only the chosen
+# stacks are downloaded. `aidlc index` regenerates it; a test fails when it is stale.
+stack_index() {
+  if [ -f "$STACKS_DIR/index.txt" ]; then grep -v -E '^(#|$)' "$STACKS_DIR/index.txt" | tr -d '\r'; return; fi
+  for c in "$STACKS_DIR"/*/stack.conf; do
+    [ -f "$c" ] || continue
+    n=$(conf_get "$c" name); [ -n "$n" ] || n=$(basename "$(dirname "$c")")
+    printf '%s|%s|%s\n' "$n" "$(conf_get "$c" detect)" "$(conf_get "$c" frameworks)"
+  done
+}
+stack_names() { stack_index | cut -d'|' -f1 | tr '\n' ' ' | sed 's/ $//'; }
+cmd_index() {  # maintainer: regenerate stacks/index.txt from every stacks/<name>/stack.conf
+  { printf '# name|detect|frameworks - generated by: aidlc index (do not edit; edit stacks/<name>/stack.conf)\n'
+    for c in "$STACKS_DIR"/*/stack.conf; do
+      n=$(conf_get "$c" name); [ -n "$n" ] || n=$(basename "$(dirname "$c")")
+      printf '%s|%s|%s\n' "$n" "$(conf_get "$c" detect)" "$(conf_get "$c" frameworks)"
+    done; } > "$STACKS_DIR/index.txt.tmp" && mv "$STACKS_DIR/index.txt.tmp" "$STACKS_DIR/index.txt"
+  say "stacks/index.txt: $(grep -c -v '^#' "$STACKS_DIR/index.txt") stacks"
+}
+repo_files() {  # files for detection: two levels down, without dependency/build trees
+  find "$1" -maxdepth "${2:-3}" \( -name node_modules -o -name .git -o -name bin -o -name obj -o -name target \
+       -o -name vendor -o -name dist -o -name build -o -name .venv -o -name venv -o -name .aidlc \) -prune -o -type f -print 2>/dev/null \
+    | sed "s|^$1/||"
+}
+match_files() {  # match_files <file-list> <basename-glob>
+  printf '%s\n' "$1" | while IFS= read -r f; do b=${f##*/}; case "$b" in $2) printf '%s\n' "$f" ;; esac; done
+}
+detect_stacks() {  # detect_stacks <dir> [depth]
+  files=$(repo_files "$1" "${2:-3}")
+  stack_index | while IFS="|" read -r n det fws; do
+    set -f                                  # detect patterns are globs to match, never to expand
+    [ "$n" = generic ] && continue
+    for pat in $det; do
+      [ -n "$(match_files "$files" "$pat" | head -1)" ] && { printf '%s ' "$n"; break; }
+    done
+  done | sed 's/ $//'
+}
+detect_frameworks() {  # detect_frameworks <dir> <stacks>
+  files=$(repo_files "$1")
+  set -f
+  for s in $2; do
+    line=$(stack_index | grep "^$s|") || continue
+    det=$(printf '%s' "$line" | cut -d'|' -f2); fws=$(printf '%s' "$line" | cut -d'|' -f3)
+    dfiles=$(for pat in $det; do match_files "$files" "$pat"; done)
+    for fw in $fws; do
+      name=${fw%%=*}; how=${fw#*=}
+      case "$how" in
+        @*) tok=${how#@}; for f in $dfiles; do grep -q -- "$tok" "$1/$f" 2>/dev/null && { printf '%s ' "$name"; break; }; done ;;
+        *)  printf '%s\n' "$files" | grep -q -E "(^|/)$how\$" && printf '%s ' "$name" ;;
+      esac
+    done
+  done | sed 's/ $//'
+  set +f
+}
+stack_union() {  # stack_union <key> <stacks>
+  for s in $2; do c=$(stack_conf "$s") && conf_get "$c" "$1"; done | tr ' ' '\n' | awk 'NF && !s[$0]++' | tr '\n' ' ' | sed 's/ $//'
+}
+# stack_root <dir> <stack> : the folder (relative to <dir>) where that stack lives - the shallowest
+# folder holding one of its marker files. ASP.NET + Angular in one project: dotnet ".", node
+# "ClientApp". Commands and tool configs for the stack go there.
+stack_root() {
+  line=$(stack_index | grep "^$2|") || { echo .; return; }
+  det=$(printf '%s' "$line" | cut -d'|' -f2)
+  files=$(repo_files "$1" 3)
+  set -f
+  best=$(for pat in $det; do match_files "$files" "$pat"; done | awk -F/ '{ print NF "\t" $0 }' | sort -n | head -1 | cut -f2-)
+  set +f
+  case "$best" in */*) echo "${best%/*}" ;; *) echo . ;; esac
+}
+stack_cmds() {  # stack_cmds <key> <stacks> [dir] : "a && (cd ClientApp && b)" across the stacks
+  for s in $2; do
+    c=$(stack_conf "$s") && v=$(conf_get "$c" "$1") && [ -n "$v" ] || continue
+    root=.; [ -n "${3:-}" ] && root=$(stack_root "$3" "$s")
+    if [ "$root" = . ]; then printf '%s\n' "$v"; else printf '(cd %s && %s)\n' "$root" "$v"; fi
+  done | awk '!s[$0]++' | awk 'NR > 1 { printf " && " } { printf "%s", $0 }'
+}
+guess_role() {  # guess_role <dir-name> <stacks> <frameworks>
+  # A backend stack and a frontend framework in the same place: a full-stack project
+  # (ASP.NET + Angular, Spring + React, Django + Vue ...).
+  _fe=no; _be=no
+  case " $3 " in *" angular "*|*" react "*|*" vue "*|*" next "*|*" flutter "*|*" blazor "*) _fe=yes ;; esac
+  for _s in $2; do case "$_s" in dotnet|java|kotlin|python|go|rust|php|ruby|scala|elixir) _be=yes ;; esac; done
+  [ $_fe = yes ] && [ $_be = yes ] && { echo fullstack; return; }
+  case "$(printf '%s' "$1" | tr 'A-Z' 'a-z')" in
+    *front*|*web*|*client*|*ui*|*spa*|*portal*|*app) echo frontend; return ;;
+    *back*|*api*|*server*|*service*|*svc*) echo backend; return ;;
+  esac
+  case " $3 " in *" angular "*|*" react "*|*" vue "*|*" next "*|*" flutter "*) echo frontend; return ;; esac
+  echo backend
+}
+detect_parts() {  # detect_parts <dir> : "folder=role ..." for each sub-folder with a stack of its own
+  for d in "$1"/*/; do
+    d=${d%/}; n=${d##*/}
+    case "$n" in docs|doc|node_modules|.*|scripts|tools|build|dist|bin|obj|aaid_artifacts|planning|tests|test) continue ;; esac
+    st=$(detect_stacks "$d" 3); [ -n "$st" ] || continue
+    printf '%s=%s ' "$n" "$(guess_role "$n" "$st" "$(detect_frameworks "$d" "$st")")"
+  done | sed 's/ $//'
+}
+detect_agents() {
+  a=""
+  { [ -d "$1/.claude" ] || [ -f "$1/CLAUDE.md" ]; } && a="$a claude"
+  { [ -d "$1/.gemini" ] || [ -f "$1/GEMINI.md" ]; } && a="$a gemini"
+  [ -d "$1/.codex" ] && a="$a codex"
+  { [ -d "$1/.cursor" ] || [ -f "$1/.cursorrules" ]; } && a="$a cursor"
+  { [ -f "$1/.github/copilot-instructions.md" ] || [ -d "$1/.github/prompts" ] || [ -d "$1/.github/hooks" ]; } && a="$a copilot"
+  a=$(printf '%s' "$a" | sed 's/^ //'); printf '%s' "${a:-claude}"
+}
+detect_ci() {
+  if ls "$1"/azure-pipelines*.yml >/dev/null 2>&1; then echo azure
+  elif [ -d "$1/.github/workflows" ]; then echo github
+  elif [ -f "$1/.gitlab-ci.yml" ]; then echo gitlab
+  else
+    case "$(git -C "$1" remote get-url origin 2>/dev/null)" in
+      *dev.azure.com*|*visualstudio.com*) echo azure ;; *github.com*) echo github ;; *gitlab*) echo gitlab ;; *) echo azure ;;
+    esac
+  fi
+}
+
+# Part table: PART_DIR_i PART_ROLE_i PART_STACKS_i PART_FW_i PART_BUILD_i PART_TEST_i, i = 1..NPARTS
+pget() { eval "printf '%s' \"\${PART_$1_$2:-}\""; }
+pset() { eval "PART_$1_$2=\$3"; }
+
+# Which workflows/templates each process brings.
+plugins_for() {  # plugins_for <scope: all|planning|service>
+  p="core"
+  [ "$PROC_BA" = on ]  && [ "$1" != service ]  && p="$p ba"
+  [ "$PROC_QA" = on ]  && p="$p qa"
+  [ "$PROC_DEV" = on ] && [ "$1" != planning ] && p="$p dev"
+  [ "$PROC_PM" = on ]  && [ "$1" != service ]  && p="$p pm"
+  [ "$PROC_OPS" = on ] && p="$p ops"
+  printf '%s' "$p"
+}
+templates_for() {
+  t="memory-template review-template"
+  { [ "$PROC_BA" = on ] || [ "$PROC_DEV" = on ]; } && t="$t story-template bug-template research-template"
+  [ "$PROC_BA" = on ]  && t="$t brd-template prd-template"
+  [ "$PROC_QA" = on ]  && t="$t test-plan-template bug-template"
+  [ "$PROC_DEV" = on ] && t="$t adr-template feature-doc-template threat-model-template"
+  [ "$PROC_PM" = on ]  && t="$t sprint-template"
+  [ "$PROC_OPS" = on ] && t="$t release-template incident-template"
+  printf '%s\n' $t | awk '!s[$0]++' | tr '\n' ' '
+}
+
+# ======================================================================== init
+cmd_init() {
+  R=""; A_STACK=""; A_STRUCT=""; A_ROLE=""; A_LAYOUT=""; A_PARTS=""; A_IDS=""; A_MODE=""; A_AGENTS=""; A_CI=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --stack)     A_STACK=$(printf '%s' "$2" | tr ',' ' '); shift 2 ;;
+      --agents)    A_AGENTS=$(printf '%s' "$2" | tr ',' ' '); shift 2 ;;
+      --parts)     A_PARTS=$(printf '%s' "$2" | tr ',' ' '); shift 2 ;;
+      --structure) A_STRUCT="$2"; shift 2 ;;  --role) A_ROLE="$2"; shift 2 ;;
+      --layout)    A_LAYOUT="$2"; shift 2 ;;  --ids)  A_IDS="$2"; shift 2 ;;
+      --mode)      A_MODE="$2"; shift 2 ;;    --ci)   A_CI="$2"; shift 2 ;;
+      --yes|-y)    YES=yes; shift ;;          --dry-run) DRY=yes; shift ;;
+      --no-test|--no) NOTEST=yes; shift ;;
+      --org-policy) A_ORG=yes; shift ;;
+      -*) die "unknown option $1" ;;
+      *) R="$1"; shift ;;
+    esac
+  done
+  [ -n "$R" ] || die "usage: aidlc init <dir> [options]"
+  [ -d "$R" ] || die "$R is not a directory"
+  R=$(cd "$R" && pwd)
+  [ "$YES" = no ] && { : < /dev/tty; } 2>/dev/null && TTY=/dev/tty
+  if [ "$YES" = no ] && [ -z "$TTY" ]; then
+    say "aidlc: no interactive terminal, so the wizard cannot ask its questions - using the recommended"
+    say "       answers (same as --yes). For the interactive wizard, run it from Git Bash or a terminal."
+  fi
+  STEPN=0
+
+  n=$(git -C "$R" rev-list --count HEAD 2>/dev/null || echo 0)
+  MODE=${A_MODE:-$([ "${n:-0}" -gt 0 ] && echo existing || echo new)}
+  say "aidlc $VERSION - set up the AI-assisted SDLC in $R ($MODE project)"
+
+  D_PARTS=${A_PARTS:-$(detect_parts "$R")}
+  D_STRUCT=single
+  if [ -n "$A_STRUCT" ]; then D_STRUCT=$A_STRUCT
+  elif [ "$(printf '%s' "$D_PARTS" | wc -w)" -ge 2 ] && [ -z "$(detect_stacks "$R" 1)" ]; then D_STRUCT=combined; fi
+
+  # ---------------------------------------------------------------- express: one screen, one answer
+  # Most projects take every recommendation. Show what was detected and what would be set up, and
+  # let Enter accept it; "c" walks the seven steps for anyone who wants to choose.
+  if can_ask; then
+    say ""; say "Detected"
+    if [ "$D_STRUCT" = single ]; then
+      st=$(detect_stacks "$R"); say "  single repo: ${st:-generic}$( f=$(detect_frameworks "$R" "$st"); [ -n "$f" ] && echo " ($f)")"
+    else
+      lay=monorepo; for p in $D_PARTS; do [ -d "$R/${p%%=*}/.git" ] && lay=workspace; done; [ -d "$R/aaid_artifacts" ] && lay=workspace
+      say "  combined / $lay:"
+      for p in $D_PARTS; do st=$(detect_stacks "$R/${p%%=*}" 3); say "    ${p%%=*}/  ${p#*=}  ${st:-generic}"; done
+    fi
+    say "Recommended setup"
+    say "  agents      ${A_AGENTS:-$(detect_agents "$R")}"
+    say "  processes   BA, QA, Dev, PM, Release/Ops (templates + workflows)"
+    say "  guardrails  all on; process gates $([ "$MODE" = existing ] && echo "observe (log only - existing project)" || echo enforce)"
+    say "  standards   git, code (per stack), security; pre-commit + commit-msg hooks; CI ${A_CI:-$(detect_ci "$R")}; trace check warn"
+    say ""
+    ask_choice EXPRESS "Use this setup? Enter = yes, c = customize step by step, n = cancel" yes yes c n
+    case "$EXPRESS" in
+      n) say "Nothing written."; return 0 ;;
+      yes) YES=yes ;;          # every remaining question takes its recommendation
+    esac
+  fi
+  can_ask && say "Each step asks first and generates defaults only for what you say yes to. Enter = recommended."
+
+  # ================================================================ 1. project
+  step "Project: structure and stacks"
+  ask PROJECT "Project name" "$(basename "$R")"
+  note "single   = one repo for the backend OR the frontend"
+  note "combined = backend AND frontend together (monorepo, or a planning workspace like DataPlane)"
+  ask_choice STRUCTURE "Project structure" "$D_STRUCT" single combined
+
+  NPARTS=0; LAYOUT=single; SINGLE_ROLE=""; HAS_GIT=yes
+  git -C "$R" rev-parse --git-dir >/dev/null 2>&1 || HAS_GIT=no
+  if [ "$STRUCTURE" = single ]; then
+    [ "$HAS_GIT" = yes ] || die "$R is not a git repository (run git init first)"
+    D_ST=${A_STACK:-$(detect_stacks "$R")}; [ -n "$D_ST" ] || D_ST=generic
+    ask ST "Stacks ($(stack_names))" "$D_ST"; ST=$(printf '%s' "$ST" | tr ',' ' ')
+    D_FW=$(detect_frameworks "$R" "$ST")
+    ask FWK "Frameworks" "${D_FW:-none}"; [ "$FWK" = none ] && FWK=""
+    ask_choice SINGLE_ROLE "This repo is the" "${A_ROLE:-$(guess_role "$(basename "$R")" "$ST" "$FWK")}" backend frontend fullstack
+    # A single repo holds its own planning AND its code. A separate planning repo exists only in
+    # the combined/workspace structure, where it is the root and the parts live inside it.
+    IN_WS=off
+    NPARTS=1; pset DIR 1 "."; pset ROLE 1 "$SINGLE_ROLE"; pset STACKS 1 "$ST"; pset FW 1 "$FWK"
+  else
+    D_LAYOUT=${A_LAYOUT:-monorepo}
+    if [ -z "$A_LAYOUT" ]; then
+      for p in $D_PARTS; do [ -d "$R/${p%%=*}/.git" ] && D_LAYOUT=workspace; done
+      [ -d "$R/aaid_artifacts" ] && D_LAYOUT=workspace
+    fi
+    note "monorepo  = one git repo; backend/ and frontend/ are folders in it"
+    note "workspace = the root is a planning repo (BA/QA work here); each part is its own git repo inside it"
+    ask_choice LAYOUT "Combined layout" "$D_LAYOUT" monorepo workspace
+    [ "$LAYOUT" = monorepo ] && [ "$HAS_GIT" = no ] && die "$R is not a git repository (run git init first)"
+    [ "$LAYOUT" = workspace ] && [ "$HAS_GIT" = no ] && { ask_yn GI "The workspace root is not a git repo yet - git init it?" yes; [ "$GI" = on ] && [ "$DRY" = no ] && git -C "$R" init -q && HAS_GIT=yes; }
+    ask PARTS "Parts as folder=role (role: backend/frontend)" "${D_PARTS:-backend=backend frontend=frontend}"
+    PARTS=$(printf '%s' "$PARTS" | tr ',' ' ')
+    for p in $PARTS; do
+      NPARTS=$((NPARTS + 1)); d=${p%%=*}; ro=${p#*=}; [ "$ro" = "$p" ] && ro=$(guess_role "$d" "" "")
+      pset DIR $NPARTS "$d"; pset ROLE $NPARTS "$ro"
+      [ -d "$R/$d" ] || { [ "$DRY" = no ] && mkdir -p "$R/$d"; note "$d/ does not exist yet - it will be created"; }
+      D_ST=$(detect_stacks "$R/$d" 3); [ -n "$D_ST" ] || D_ST=generic
+      ask ST "  Stacks for $d/ ($ro)" "$D_ST"; ST=$(printf '%s' "$ST" | tr ',' ' '); pset STACKS $NPARTS "$ST"
+      D_FW=$(detect_frameworks "$R/$d" "$ST"); ask FWK "  Frameworks for $d/" "${D_FW:-none}"; [ "$FWK" = none ] && FWK=""
+      pset FW $NPARTS "$FWK"
+      if [ "$LAYOUT" = workspace ] && [ ! -d "$R/$d/.git" ]; then
+        ask_yn GI "  $d/ is not a git repo yet - git init it?" yes
+        [ "$GI" = on ] && [ "$DRY" = no ] && git -C "$R/$d" init -q
+      fi
+    done
+    IN_WS=off
+  fi
+  ALL_STACKS=$(i=1; while [ $i -le $NPARTS ]; do pget STACKS $i; printf ' '; i=$((i+1)); done | tr ' ' '\n' | awk 'NF && !s[$0]++' | tr '\n' ' ' | sed 's/ $//')
+  ALL_FW=$(i=1; while [ $i -le $NPARTS ]; do pget FW $i; printf ' '; i=$((i+1)); done | tr ' ' '\n' | awk 'NF && !s[$0]++' | tr '\n' ' ' | sed 's/ $//')
+  for s in $ALL_STACKS; do stack_conf "$s" >/dev/null || warn "no stack definition for '$s' (stacks/$s.conf) - treated as generic"; done
+
+  ask_choice IDS "Work-item ids: ado (12345), jira (PAY-12), dataplane (E-03-06)" "${A_IDS:-$([ "$LAYOUT" = workspace ] || [ "$IN_WS" = on ] && echo dataplane || echo ado)}" ado jira dataplane
+  ask ADO_ORG "Azure DevOps organisation URL (blank to skip)" ""
+  ADO_PROJECT=""; [ -n "$ADO_ORG" ] && ask ADO_PROJECT "Azure DevOps project" ""
+  D_BRANCH=$(git -C "$R" symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null | sed 's|^origin/||')
+  [ -n "$D_BRANCH" ] || D_BRANCH=$(git -C "$R" symbolic-ref --short HEAD 2>/dev/null || echo main)
+  ask BRANCH "Default branch" "$D_BRANCH"
+
+  # ================================================================ 2. AI agents
+  step "AI coding agents"
+  note "Each agent gets the same guardrails through its own hook config, and the workflows as its commands."
+  ask AGENTS "Agents people use here ($ALL_AGENTS)" "${A_AGENTS:-$(detect_agents "$R")}"
+  AGENTS=$(printf '%s' "$AGENTS" | tr ',' ' ')
+  note "Org-wide locking: machine-level files (deployed by Platform) that lock chosen guardrails on for"
+  note "every project and every agent - even projects that never ran aidlc init."
+  ask_yn ORG "Generate org-wide policy files for these agents (aidlc-org-policy/, for Platform to deploy)?" "${A_ORG:-no}"
+  ORG_LOCKS=""; ORG_HOME=""
+  if [ "$ORG" = on ]; then
+    ask ORG_LOCKS "  Guardrails to lock on every machine" "guard_destructive guard_protected guard_security_edit"
+    ask ORG_HOME "  Where the framework is installed on developer machines" "$(default_home)"
+  fi
+
+  # ================================================================ 3. BA process
+  step "BA process (requirements, stories, acceptance criteria)"
+  note "Yes generates: BRD, PRD, story, review and research templates; the planning and sources folders;"
+  note "the BA workflows (import-sources, write-brd, write-prd, refine-backlog, write-story,"
+  note "requirements-from-code) for every selected agent - BRD and PRD generated from a brief or attached files."
+  ask_yn PROC_BA "Set up the BA process?" yes
+  P1_MIN=3; [ "$PROC_BA" = on ] && ask P1_MIN "Minimum acceptance criteria for a P1 story (Definition of Ready)" 3
+
+  # ================================================================ 4. QA process
+  step "QA process (test plans, automation, sign-off)"
+  note "Yes generates: test-plan and bug templates, the trace check (AC -> test case -> test code),"
+  note "and the QA workflows (test-plan, automate-tests, trace-check, raise-bug, qa-signoff)."
+  ask_yn PROC_QA "Set up the QA process?" yes
+  TRACE=off; E2E=""
+  if [ "$PROC_QA" = on ]; then
+    ask_choice TRACE "Trace check in CI: off, warn or enforce" warn off warn enforce
+    ask E2E "End-to-end test command (blank if none yet)" ""
+  fi
+
+  # ================================================================ 5. Dev process (+ PM, Ops)
+  step "Dev process (build, review, document) - and optionally PM and Release/Ops"
+  note "Yes generates: ADR, feature-doc and threat-model templates, per-part build/test commands,"
+  note "and the dev workflows (start-work, implement, debug, explain-change, document-change,"
+  note "story-complete, create-pr, write-adr, threat-model) with code and security reviewer agents."
+  ask_yn PROC_DEV "Set up the Dev process?" yes
+  FEAT=""
+  i=1; while [ $i -le $NPARTS ]; do
+    d=$(pget DIR $i); st=$(pget STACKS $i); lbl=$([ "$d" = . ] && echo "" || echo " for $d/")
+    pset BUILD $i ""; pset TEST $i ""
+    if [ "$PROC_DEV" = on ] || [ "$PROC_QA" = on ]; then
+      ask B "  Build command$lbl" "$(stack_cmds build_cmd "$st" "$R/$d")"; pset BUILD $i "$B"
+      ask Tc "  Test command$lbl" "$(stack_cmds test_cmd "$st" "$R/$d")"; pset TEST $i "$Tc"
+    fi
+    i=$((i+1))
+  done
+  if [ "$PROC_DEV" = on ]; then
+    D_FEAT=""; for i in $(seq 1 $NPARTS); do d=$(pget DIR $i); [ -f "$R/$d/angular.json" ] && [ -d "$R/$d/src/app/features" ] && D_FEAT="src/app/features/{area}/"; done
+    ask_yn FEATDOC "Keep a document per feature (docs/features/<area>.md), owed when the agent changes it?" "$([ -n "$D_FEAT" ] && echo yes || echo no)" "Needs a folder-per-feature source layout."
+    [ "$FEATDOC" = on ] && ask FEAT "  Feature source pattern ({area} = folder name)" "${D_FEAT:-src/features/{area}/}"
+  fi
+  ask_yn PROC_PM "Set up the PM / Scrum Master process (sprint-plan, standup, sprint-review, status-report)?" yes
+  ask_yn PROC_OPS "Set up the Release / Ops process (release-plan, go-live-check, incident)?" yes
+
+  # ================================================================ 6. guardrails
+  step "Guardrails for the AI agents (each is optional; the recommendation is on)"
+  D_STORY=yes; [ "$PROC_BA" = off ] && [ "$PROC_DEV" = off ] && D_STORY=no
+  ask_yn G_DESTRUCTIVE "Destructive-command guard?" yes "Blocks rm -rf, force-push, history rewrite, DB drop, mass deletes; asks before push, cloud CLIs, migrations."
+  ask_yn G_INTENT "Refuse 'delete the repo / database' prompts?" yes "Stops a catastrophic instruction before the agent starts on it."
+  ask_yn G_STORY "No acceptance criteria -> no AI-generated code?" "$D_STORY" "The agent cannot write source until the work item's story/bug/spike exists. People typing code are never blocked."
+  ask_yn G_PCTX "Restate the current work item's rules on every prompt?" yes
+  G_DOC=off; [ -n "$FEAT" ] && ask_yn G_DOC "Feature document owed before the agent's turn ends?" yes
+  ask_yn G_SEC "Security check after every agent edit?" yes "Secrets, keys, weak crypto, injection patterns - caught the moment the agent writes them."
+  ask_yn G_QUAL "Code + security standard at the end of the agent's turn?" yes "Formatter, linter and security check on what the agent touched, before it says it is done."
+  ask_choice GATE "Process gate mode: observe (log only), warn (ask), enforce (refuse)" "$([ "$MODE" = existing ] && echo observe || echo enforce)" observe warn enforce
+
+  # ================================================================ 7. standards
+  step "Git, code and security standards"
+  ask_yn STD_GIT "Git standard? (docs/standards/GIT-STANDARD.md, commit-msg hook, PR template)" yes "Branch naming <type>/<ID>-<slug>, Conventional Commits with the work-item id, review rules."
+  ask_yn STD_CODE "Code standard? (CODE-STANDARD.md with a section per stack, .editorconfig, linter/formatter configs)" yes
+  ask_yn STD_SEC "Security standard? (SECURITY-STANDARD.md, project security rules, secret scanning)" yes
+  H_PRE=off; { [ "$STD_CODE" = on ] || [ "$STD_SEC" = on ]; } && ask_yn H_PRE "Pre-commit hook enforcing the code/security standard for everyone?" yes
+  H_MSG=$STD_GIT
+  ask_choice CI "CI provider for the pull-request checks" "${A_CI:-$(detect_ci "$R")}" azure github gitlab none
+
+  # ---------------------------------------------------------------- derived values
+  case "$IDS" in
+    ado)       IDRE='[0-9]{3,}';                  SHAPE=no;  P_ID_EXAMPLE=12345 ;;
+    jira)      IDRE='[A-Z][A-Z0-9]+-[0-9]+';      SHAPE=no;  P_ID_EXAMPLE=PAY-123 ;;
+    dataplane) IDRE='[A-Za-z]+-[0-9]+(-[0-9]+)*'; SHAPE=yes; P_ID_EXAMPLE=E-03-06 ;;
+  esac
+  if [ "$IN_WS" = on ] || [ "$LAYOUT" = workspace ]; then WORK="aaid_artifacts/implementation"; TPLS="aaid_artifacts/templates"; PLAN="aaid_artifacts/planning"
+  else WORK="docs/work"; TPLS="docs/templates"; PLAN="docs/planning"; fi
+  P_PROJECT=$PROJECT; P_AGENTS=$AGENTS; P_BRANCH=$BRANCH; P_BRANCH_EXAMPLE="feat/$P_ID_EXAMPLE-refund-api"
+  TMPD=$(mktemp -d 2>/dev/null || echo "${TMPDIR:-/tmp}/aidlc-init-$$"); mkdir -p "$TMPD"
+  P_SECTIONS_FILE="$TMPD/sections"; P_WF_INDEX_FILE="$TMPD/wfindex"; P_GUARDS_FILE="$TMPD/guards"
+  : > "$P_SECTIONS_FILE"; : > "$P_WF_INDEX_FILE"; : > "$P_GUARDS_FILE"
+
+  # ---------------------------------------------------------------- summary + confirm
+  say ""; say "Summary"
+  say "  project     $PROJECT ($MODE) - $STRUCTURE$([ "$STRUCTURE" = combined ] && echo " / $LAYOUT")$([ -n "$SINGLE_ROLE" ] && echo " / $SINGLE_ROLE")"
+  i=1; while [ $i -le $NPARTS ]; do
+    say "  part        $(pget DIR $i)  [$(pget ROLE $i)]  $(pget STACKS $i)$( f=$(pget FW $i); [ -n "$f" ] && echo " ($f)")"
+    i=$((i+1)); done
+  say "  agents      $AGENTS$([ "$ORG" = on ] && echo " + org-wide policy (locks: $ORG_LOCKS)")"
+  say "  processes   BA=$PROC_BA QA=$PROC_QA Dev=$PROC_DEV PM=$PROC_PM Ops=$PROC_OPS"
+  say "  guardrails  destructive=$G_DESTRUCTIVE intent=$G_INTENT story=$G_STORY prompt=$G_PCTX doc=$G_DOC security=$G_SEC quality=$G_QUAL gate_mode=$GATE"
+  say "  standards   git=$STD_GIT code=$STD_CODE security=$STD_SEC pre-commit=$H_PRE ci=$CI trace=$TRACE"
+  if can_ask; then ask_yn GO "Generate these files now?" yes; [ "$GO" = on ] || { say "Nothing written."; rm -rf "$TMPD"; return 0; }; fi
+
+  say ""; say "Writing (nothing is committed or pushed):"
+  case "$STRUCTURE/$LAYOUT" in
+    single/*)
+      generate_repo "$R" full all "$(pget STACKS 1)" "$(pget FW 1)" "$(pget BUILD 1)" "$(pget TEST 1)" "$([ "$IN_WS" = on ] && echo .. || echo .)" 1 ;;
+    combined/monorepo)
+      generate_repo "$R" full all "$ALL_STACKS" "$ALL_FW" "$(mono_cmd BUILD)" "$(mono_cmd TEST)" . 0
+      wi=1; while [ $wi -le $NPARTS ]; do generate_part_overlay "$R" $wi; wi=$((wi+1)); done ;;
+    combined/workspace)
+      generate_repo "$R" planning planning "$ALL_STACKS" "$ALL_FW" "" "" . 0
+      wi=1; while [ $wi -le $NPARTS ]; do      # not "i": the generators loop over parts with i
+        wd=$(pget DIR $wi)
+        say ""; say "Part $wd/ (its own repository):"
+        generate_repo "$R/$wd" full service "$(pget STACKS $wi)" "$(pget FW $wi)" "$(pget BUILD $wi)" "$(pget TEST $wi)" .. $wi
+        wi=$((wi+1)); done
+      # The planning repo must not track the parts' own repositories.
+      for i in $(seq 1 $NPARTS); do d=$(pget DIR $i)
+        grep -q "^$d/\$" "$R/.gitignore" 2>/dev/null || { [ "$DRY" = no ] && printf '%s/\n' "$d" >> "$R/.gitignore"; add ".gitignore: $d/ (a separate repository)"; }
+      done ;;
+  esac
+  if [ "$ORG" = on ]; then say ""; gen_policy "$R/aidlc-org-policy" "$AGENTS" "$ORG_LOCKS" "" "$ORG_HOME"; fi
+  rm -rf "$TMPD"
+
+  say ""
+  say "Next:"
+  say "  1. Review what was added (git status in each repo). Nothing was committed or pushed."
+  say "  2. Edit the generated defaults to fit the project: AGENTS.md (what this is, the rules),"
+  say "     docs/standards/*.md, aidlc.yaml. They are yours from now on."
+  say "  3. Run: sh $FW/bin/aidlc doctor $R"
+  say "  4. Commit everything, including the agent hook configs - they are part of the project."
+  case " $AGENTS " in *" codex "*) say "  -  Codex: trust the project, then review the hooks with /hooks." ;; esac
+  case " $AGENTS " in *" copilot "*) say "  -  Copilot cloud agent: .github/hooks/aidlc.json only applies once it is on $BRANCH." ;; esac
+  say "  5. Branch policy: CI required, >= 1 reviewer, reset on push (docs/ADOPTION.md)."
+  [ "$GATE" = observe ] && say "  6. After a sprint, read .git/aidlc-audit.log, then raise gate_mode to warn, then enforce."
+  [ "$PROC_BA" = on ] && say "  BA: start with the write-prd workflow (or requirements-from-code on an existing codebase)."
+
+  # ---- self-test: the guardrails answer, in every selected agent's format (skip: --no-test / --no)
+  if [ "$DRY" = no ] && [ "${NOTEST:-no}" = no ]; then
+    say ""; say "Running the self-test (skip next time with --no-test):"
+    cmd_selftest "$R" || true
+  fi
+  return 0
+}
+mono_cmd() {  # mono_cmd BUILD|TEST : "(cd backend && x) && (cd frontend && y)"
+  out=""; i=1
+  while [ $i -le $NPARTS ]; do c=$(pget "$1" $i); d=$(pget DIR $i)
+    [ -n "$c" ] && out="$out${out:+ && }(cd $d && $c)"; i=$((i+1)); done
+  printf '%s' "$out"
+}
+
+# ---------------------------------------------------------------- generate one repository
+# generate_repo <dir> <kind: full|planning> <scope: all|planning|service> <stacks> <frameworks>
+#               <build> <test> <planning_root> <part-index or 0>
+generate_repo() {
+  G=$1; KIND=$2; SCOPE=$3; G_STACKS=$4; G_FW=$5; G_BUILD=$6; G_TEST=$7; G_PROOT=$8; G_PART=$9
+  WF_PLUGINS=$(plugins_for "$SCOPE")
+  P_STACKS=$(printf '%s' "$G_STACKS${G_FW:+ ($G_FW)}"); P_BUILD=${G_BUILD:-<build command>}; P_TEST=${G_TEST:-<test command>}
+  EXT=$(stack_union extensions "$G_STACKS"); [ -n "$EXT" ] || EXT="cs ts tsx js jsx py java kt go rs php rb swift dart cpp h scala ex sql"
+  TGLOBS=$(stack_union test_globs "$G_STACKS")
+  ROLE_LINE=""; [ "$G_PART" -gt 0 ] && ROLE_LINE="part_role: $(pget ROLE "$G_PART")"
+  REPO_ROLE=""; [ "$KIND" = planning ] && REPO_ROLE="repo_role: planning"
+  PARTS_LINE=""; [ "$STRUCTURE" = combined ] && [ "$G_PART" -eq 0 ] && PARTS_LINE="parts: $(i=1; while [ $i -le $NPARTS ]; do printf '%s=%s ' "$(pget DIR $i)" "$(pget ROLE $i)"; i=$((i+1)); done | sed 's/ $//')"
+
+  # ---- aidlc.yaml
+  write_new "$G/aidlc.yaml" "# aidlc.yaml - settings for the iMark AIDLC framework ($VERSION). Generated defaults: edit them.
+# Docs: imark-aidlc/docs/CONFIGURATION.md. The AI agent cannot edit this file; people change it by PR.
+project_name: $PROJECT
+structure: $STRUCTURE
+layout: $LAYOUT
+$REPO_ROLE
+$ROLE_LINE
+$PARTS_LINE
+stacks: $G_STACKS
+frameworks: $G_FW
+agents: $AGENTS
+
+# Processes set up by aidlc init (on | off).
+process_ba: $PROC_BA
+process_qa: $PROC_QA
+process_dev: $PROC_DEV
+process_pm: $PROC_PM
+process_ops: $PROC_OPS
+
+# Process gates: observe (log only) -> warn (ask the developer) -> enforce (refuse).
+gate_mode: $GATE
+security_mode: enforce
+trace_mode: $TRACE
+
+# Guardrails (on | off). AIDLC_LOCKED_GUARDS in the environment can force any of them on.
+guard_destructive: $G_DESTRUCTIVE
+guard_intent: $G_INTENT
+guard_story: $G_STORY
+guard_protected: on
+guard_prompt_context: $G_PCTX
+guard_doc: $G_DOC
+guard_security_edit: $G_SEC
+guard_quality: $G_QUAL
+hook_pre_commit: $H_PRE
+hook_commit_msg: $H_MSG
+ci_provider: $([ "$KIND" = planning ] && echo none || echo "$CI")
+
+# Standards generated (on | off).
+standard_git: $STD_GIT
+standard_code: $STD_CODE
+standard_security: $STD_SEC
+
+# Where things live (relative to planning_root, which is relative to this file).
+planning_root: $G_PROOT
+work_dir: $WORK
+templates_dir: $TPLS
+planning_dir: $PLAN
+adr_dir: docs/adr
+release_dir: docs/releases
+incident_dir: docs/incidents
+memory_file: docs/memory.md
+
+# Work items: branch <type>/<ID>-<slug>, e.g. $P_BRANCH_EXAMPLE
+id_regex: $IDRE
+id_shape_types: $SHAPE
+ado_org: $ADO_ORG
+ado_project: $ADO_PROJECT
+default_branch: $BRANCH
+
+# Commands the agents and workflows run.
+build_cmd: $G_BUILD
+test_cmd: $G_TEST
+e2e_cmd: $E2E
+
+# What counts as source, and where tests live (trace check).
+source_extensions: $EXT
+trace_test_globs: $TGLOBS
+
+# Feature-document gate: source folder -> document. Empty = gate off.
+feature_source_pattern: $FEAT
+feature_doc_path: docs/features/{area}.md
+
+# Limits and risk.
+max_tracked_delete: 20
+protected_paths:
+high_risk_paths: **/Auth/** **/Identity/** **/Tenancy/** **/Migrations/** **/Payments/** **/Crypto/**
+p1_min_acs: $P1_MIN" || true
+  [ "$DRY" = no ] && [ -f "$G/aidlc.yaml" ] && sed -i.bak '/^$/{N;/^\n$/D}' "$G/aidlc.yaml" 2>/dev/null && rm -f "$G/aidlc.yaml.bak"
+
+  # ---- the engine, vendored
+  vendor_files "$G" "$G_STACKS"
+
+  # ---- context file: AGENTS.md when any non-Claude agent is selected (they all read it), with
+  # a CLAUDE.md that imports it; a Claude-only project gets the rules directly in CLAUDE.md.
+  wf_index > "$P_WF_INDEX_FILE"
+  ensure context
+  case " $AGENTS " in *" claude "*) ensure agents/claude ;; esac
+  CTX=$(ctx_file "$G")
+  if [ -f "$FW/context/AGENTS.md" ]; then
+    if [ ! -e "$G/$CTX" ]; then
+      if [ "$DRY" = yes ]; then add "$G/$CTX (dry run)"
+      else
+        render "$FW/context/AGENTS.md" > "$G/$CTX"; parts_section >> "$G/$CTX"
+        [ "$CTX" = CLAUDE.md ] && claude_specifics >> "$G/$CTX"
+        # Start "What this is" from the README's first real paragraph instead of a blank.
+        desc=$(readme_summary "$G")
+        if [ -n "$desc" ]; then
+          awk -v d="$desc" '{ print } /^## What this is/ && !done { print d " *(from README - check it)*"; done = 1 }' "$G/$CTX" > "$G/$CTX.tmp" && mv "$G/$CTX.tmp" "$G/$CTX"
+          add "$G/$CTX (summary taken from README.md)"
+        else add "$G/$CTX"; fi
+      fi
+    elif grep -q 'imark-aidlc' "$G/$CTX"; then ok "$G/$CTX already carries the AIDLC section"
+    else
+      [ "$DRY" = no ] && { printf '\n\n## imark-aidlc\n\n'; render "$FW/context/AGENTS.md" | sed '1,/^## /{/^## /!d}'; parts_section; [ "$CTX" = CLAUDE.md ] && claude_specifics; } >> "$G/$CTX"
+      add "$G/$CTX: imark-aidlc section appended (review the diff)"
+    fi
+  fi
+  if [ "$CTX" = AGENTS.md ]; then
+    case " $AGENTS " in *" claude "*)
+      if [ ! -e "$G/CLAUDE.md" ]; then copy_new "$FW/agents/claude/CLAUDE.md" "$G/CLAUDE.md" || true
+      elif grep -q '@AGENTS.md' "$G/CLAUDE.md"; then ok "$G/CLAUDE.md imports AGENTS.md"
+      else [ "$DRY" = no ] && printf '\n@AGENTS.md\n' >> "$G/CLAUDE.md"; add "$G/CLAUDE.md: @AGENTS.md import appended"; fi ;;
+    esac
+  fi
+
+  # ---- one hook configuration + workflow wrappers per agent
+  for a in $AGENTS; do
+    case "$a" in
+      claude) gen_claude "$G" ;;  gemini) gen_gemini "$G" ;;  codex) gen_codex "$G" ;;
+      cursor) gen_cursor "$G" ;;  copilot) gen_copilot "$G" ;;
+      *) warn "agent '$a' has no hook adapter: it reads AGENTS.md; pre-commit + CI enforce the standards (docs/AGENTS.md, tier 2)" ;;
+    esac
+  done
+
+  # ---- planning artefacts: the planning repo, a single repo, or a monorepo root keep their own
+  if [ "$G_PROOT" = . ]; then
+    for t in $(templates_for); do [ -f "$FW/processes/core/templates/$t.md" ] && { copy_new "$FW/processes/core/templates/$t.md" "$G/$TPLS/$t.md" || true; }; done
+    { [ "$PROC_BA" = on ] || [ "$PROC_DEV" = on ] || [ "$PROC_QA" = on ]; } && { write_new "$G/$WORK/.gitkeep" "" >/dev/null || true; }
+    { [ "$PROC_BA" = on ] || [ "$PROC_PM" = on ]; } && { write_new "$G/$PLAN/.gitkeep" "" >/dev/null || true; }
+    [ -f "$FW/processes/core/templates/memory-template.md" ] && { copy_new "$FW/processes/core/templates/memory-template.md" "$G/docs/memory.md" || true; }
+  else
+    ok "stories, templates and planning come from the planning repo at $G/.. ($WORK)"
+  fi
+  [ "$PROC_DEV" = on ] && [ "$KIND" != planning ] && { write_new "$G/docs/adr/.gitkeep" "" >/dev/null || true; }
+
+  # ---- standards
+  { [ "$STD_GIT" = on ] || [ "$STD_CODE" = on ] || [ "$STD_SEC" = on ] || [ "$H_PRE" = on ]; } && ensure standards
+  [ "$STD_CODE" = on ] && ensure stacks/common
+  build_sections "$G_PART" > "$P_SECTIONS_FILE"
+  guards_table > "$P_GUARDS_FILE"
+  [ "$STD_GIT" = on ]  && [ -f "$FW/standards/git/GIT-STANDARD.md" ]      && { render_new "$FW/standards/git/GIT-STANDARD.md" "$G/docs/standards/GIT-STANDARD.md" || true; }
+  [ "$STD_SEC" = on ]  && [ -f "$FW/standards/security/SECURITY-STANDARD.md" ] && { render_new "$FW/standards/security/SECURITY-STANDARD.md" "$G/docs/standards/SECURITY-STANDARD.md" || true; }
+  if [ "$STD_CODE" = on ] && [ "$KIND" != planning ]; then
+    [ -f "$FW/standards/code/CODE-STANDARD.md" ] && { render_new "$FW/standards/code/CODE-STANDARD.md" "$G/docs/standards/CODE-STANDARD.md" || true; }
+    [ -f "$FW/stacks/common/.editorconfig" ] && { copy_new "$FW/stacks/common/.editorconfig" "$G/.editorconfig" || true; }
+    [ "$STRUCTURE/$LAYOUT" = combined/monorepo ] || stack_files "$G" "$G_STACKS"
+  fi
+
+  # ---- git hooks (only in a git repository)
+  if git -C "$G" rev-parse --git-dir >/dev/null 2>&1 && [ "$(git -C "$G" rev-parse --show-toplevel 2>/dev/null)" = "$(cd "$G" && pwd -P 2>/dev/null || pwd)" ] || [ -d "$G/.git" ]; then
+    gen_git_hooks "$G" "$KIND"
+  fi
+
+  # ---- CI (fixed point 4) and the PR template: code repositories only
+  [ "$KIND" != planning ] && gen_ci "$G" "$CI"
+
+  # ---- .gitattributes: the vendored engine and git hooks must stay LF on every PC
+  if ! grep -q '^\.aidlc/\*\* text eol=lf' "$G/.gitattributes" 2>/dev/null; then
+    [ "$DRY" = no ] && printf '\n# iMark AIDLC: POSIX sh scripts must keep LF line endings on every OS\n.aidlc/** text eol=lf\n.githooks/* text eol=lf\n.aidlc/hooks/*.ps1 text eol=crlf\n' >> "$G/.gitattributes"
+    add "$G/.gitattributes: LF for .aidlc/ and .githooks/"
+  fi
+
+  # ---- .gitignore
+  if ! grep -q '^\.aaid-story$' "$G/.gitignore" 2>/dev/null; then
+    [ "$DRY" = no ] && printf '\n# iMark AIDLC: local, dated exemption - never committed\n.aaid-story\n' >> "$G/.gitignore"
+    add "$G/.gitignore: .aaid-story"
+  fi
+}
+
+ctx_file() {  # ctx_file [dir]: CLAUDE.md for a Claude-only project, else AGENTS.md (read by every other agent).
+  # A repo that already keeps an AGENTS.md goes on using it (CLAUDE.md then imports it).
+  [ -n "${1:-}" ] && [ -f "$1/AGENTS.md" ] && { echo AGENTS.md; return; }
+  for a in $AGENTS; do [ "$a" = claude ] || { echo AGENTS.md; return; }; done
+  echo CLAUDE.md
+}
+claude_specifics() {  # the Claude-only notes from agents/claude/CLAUDE.md, without its import line
+  [ -f "$FW/agents/claude/CLAUDE.md" ] && { printf '\n'; grep -v -E '^@AGENTS\.md|^<!-- Claude Code reads this file' "$FW/agents/claude/CLAUDE.md" | sed '/^     AGENTS.md and only Claude-specific/d'; }
+}
+readme_summary() {  # first prose paragraph of <dir>/README.md (no headings, badges, html), <= 400 chars
+  for r in "$1/README.md" "$1/readme.md" "$1/README"; do
+    [ -f "$r" ] || continue
+    awk '{ sub(/\r$/, "") }
+         /^[ \t]*$/ { if (txt != "") exit; next }
+         /^(#|\[!\[|<|!\[|```|---|===|\||>)/ { if (txt != "") exit; next }
+         { txt = txt (txt == "" ? "" : " ") $0 }
+         END { if (length(txt) > 400) txt = substr(txt, 1, 397) "..."; printf "%s", txt }' "$r"
+    return
+  done
+}
+
+# A monorepo part: its own small aidlc.yaml (layered over the root's), nested AGENTS.md, tool configs.
+generate_part_overlay() {  # generate_part_overlay <root> <i>
+  d=$(pget DIR "$2"); P="$1/$d"; st=$(pget STACKS "$2")
+  say ""; say "Part $d/:"
+  write_new "$P/aidlc.yaml" "# $d/ - part settings, layered over ../aidlc.yaml (only what differs for this part).
+part_role: $(pget ROLE "$2")
+stacks: $st
+frameworks: $(pget FW "$2")
+build_cmd: $(pget BUILD "$2")
+test_cmd: $(pget TEST "$2")
+source_extensions: $(stack_union extensions "$st")
+trace_test_globs: $(stack_union test_globs "$st")" || true
+  write_new "$P/$(ctx_file "$P")" "$(part_agents_md "$2" "$1")" || true
+  [ "$STD_CODE" = on ] && stack_files "$P" "$st"
+}
+part_agents_md() {  # nested agent context for part <i>
+  i=$1
+  printf '# %s/ - %s\n\n' "$(pget DIR $i)" "$(pget ROLE $i)"
+  printf '<!-- Read with the root %s. Generated by imark-aidlc; edit freely. -->\n\n' "$(ctx_file "$2")"
+  printf 'Stacks: %s%s\n\n' "$(pget STACKS $i)" "$( f=$(pget FW $i); [ -n "$f" ] && printf ' (%s)' "$f")"
+  printf '## Build and test (run from this folder)\n```\n%s\n%s\n```\n\n' "$(pget BUILD $i)" "$(pget TEST $i)"
+  printf '## Conventions\nThe %s section(s) of `docs/standards/CODE-STANDARD.md` apply to everything in this folder.\n' "$(pget STACKS $i)"
+  printf '\n## Notes for agents\n<!-- What is specific to this part: invariants, traps, the files to read first. -->\n'
+}
+parts_section() {
+  [ "$STRUCTURE" = combined ] || return 0
+  printf '\n## Parts\n\n| Folder | Role | Stacks | Build | Test |\n|---|---|---|---|---|\n'
+  i=1; while [ $i -le $NPARTS ]; do
+    printf '| `%s/` | %s | %s | `%s` | `%s` |\n' "$(pget DIR $i)" "$(pget ROLE $i)" "$(pget STACKS $i)" "$(pget BUILD $i)" "$(pget TEST $i)"
+    i=$((i+1)); done
+  [ "$LAYOUT" = workspace ] && printf '\nEach part is its own git repository with its own AGENTS.md, hooks and CI. Reference part files from here as plain paths, never links: BA and QA do not have them checked out.\n'
+  [ "$LAYOUT" = monorepo ] && printf '\nEach part has a nested %s with its own commands and conventions.\n' "$(ctx_file)"
+  return 0
+}
+build_sections() {  # build_sections <part-index or 0> : the per-stack CODE-STANDARD sections
+  if [ "$1" -gt 0 ] || [ "$STRUCTURE" = single ]; then
+    i=$1; [ "$i" -gt 0 ] || i=1
+    for s in $(pget STACKS $i); do f="$FW/stacks/$s/CODE-STANDARD.section.md"; [ -f "$f" ] && { cat "$f"; printf '\n'; }; done
+  else
+    i=1; while [ $i -le $NPARTS ]; do
+      printf '\n# Part: %s/ (%s)\n\n' "$(pget DIR $i)" "$(pget ROLE $i)"
+      for s in $(pget STACKS $i); do f="$FW/stacks/$s/CODE-STANDARD.section.md"; [ -f "$f" ] && { cat "$f"; printf '\n'; }; done
+      i=$((i+1)); done
+  fi
+}
+guards_table() {
+  printf '| Guardrail | Setting |\n|---|---|\n'
+  printf '| `guard_destructive` | %s |\n| `guard_intent` | %s |\n| `guard_story` | %s |\n| `guard_protected` | on |\n' "$G_DESTRUCTIVE" "$G_INTENT" "$G_STORY"
+  printf '| `guard_prompt_context` | %s |\n| `guard_doc` | %s |\n| `guard_security_edit` | %s |\n| `guard_quality` | %s |\n' "$G_PCTX" "$G_DOC" "$G_SEC" "$G_QUAL"
+  printf '| `hook_pre_commit` | %s |\n| `hook_commit_msg` | %s |\n| `ci_provider` | %s |\n| `trace_mode` | %s |\n| `gate_mode` | %s |\n' "$H_PRE" "$H_MSG" "$CI" "$TRACE" "$GATE"
+}
+stack_files() {  # stack_files <dir> <stacks> : default linter/formatter configs, only if absent
+  for s in $2; do
+    c=$(stack_conf "$s") || continue
+    # Next to the stack's own project file (ClientApp/ for the Angular half of an ASP.NET app),
+    # where its formatter and linter look for them.
+    root=$(stack_root "$1" "$s"); dst="$1"; [ "$root" = . ] || dst="$1/$root"
+    for sf in $(conf_get "$c" standard_files); do
+      [ "$sf" = .editorconfig ] && continue
+      if [ -f "$FW/stacks/$s/$sf" ]; then copy_new "$FW/stacks/$s/$sf" "$dst/$sf" || true
+      elif [ -f "$FW/stacks/common/$sf" ]; then copy_new "$FW/stacks/common/$sf" "$dst/$sf" || true; fi
+    done
+  done
+}
+
+gen_git_hooks() {  # gen_git_hooks <repo> <kind>
+  G2=$1
+  if [ "$H_PRE" = on ] && [ -f "$FW/standards/pre-commit" ]; then
+    P="$G2/.githooks/pre-commit"
+    if [ ! -e "$P" ]; then
+      if [ "$DRY" = yes ]; then add "$P (dry run)"
+      else
+        mkdir -p "$G2/.githooks"
+        # Only the standards this project adopted: drop the other check from the template.
+        grep -v -E "$([ "$STD_CODE" = on ] && [ "$2" != planning ] && echo '^$^' || echo 'code-standard\.sh')" "$FW/standards/pre-commit" \
+          | grep -v -E "$([ "$STD_SEC" = on ] && echo '^$^' || echo 'security-check\.sh')" > "$P"; chmod +x "$P"; add "$P"
+      fi
+    elif grep -q -E '\.aidlc/hooks|iMark AIDLC' "$P"; then ok "$P already runs the AIDLC standards"
+    else
+      [ "$DRY" = no ] && awk 'BEGIN{ins=0} /^[[:space:]]*exit[[:space:]]/ && !ins { print "# --- iMark AIDLC: code + security standard, fixed point 3 of 4 ---"; print "sh .aidlc/hooks/code-standard.sh --staged || FAILED=1"; print "sh .aidlc/hooks/security-check.sh --staged || FAILED=1"; print ""; ins=1 } { print } END{ if(!ins){ print ""; print "# --- iMark AIDLC: code + security standard, fixed point 3 of 4 ---"; print "sh .aidlc/hooks/code-standard.sh --staged || exit 1"; print "sh .aidlc/hooks/security-check.sh --staged || exit 1" } }' "$P" > "$P.tmp" && mv "$P.tmp" "$P"
+      add "$P: AIDLC standards inserted (review the diff)"
+    fi
+  fi
+  if [ "$H_MSG" = on ] && [ -f "$FW/standards/git/commit-msg" ]; then
+    copy_new "$FW/standards/git/commit-msg" "$G2/.githooks/commit-msg" && [ "$DRY" = no ] && chmod +x "$G2/.githooks/commit-msg" || true
+  fi
+  if [ "$H_PRE" = on ] || [ "$H_MSG" = on ]; then
+    hp=$(git -C "$G2" config core.hooksPath 2>/dev/null || true)
+    if [ -z "$hp" ]; then [ "$DRY" = no ] && git -C "$G2" config core.hooksPath .githooks; add "$G2: git config core.hooksPath .githooks (this clone - every developer runs it once)"
+    elif [ "$hp" = .githooks ]; then ok "$G2: core.hooksPath = .githooks"
+    else warn "$G2: core.hooksPath is '$hp', not .githooks - the AIDLC git hooks will not run"; fi
+  fi
+}
+
+# ---------------------------------------------------------------- per-agent generators
+wf_files() { for p in $WF_PLUGINS; do ensure "processes/$p"; for f in "$FW/processes/$p/commands/"*.md; do [ -f "$f" ] && printf '%s\n' "$f"; done; done; }
+wf_names() { wf_files | while IFS= read -r f; do basename "$f" .md; done; }
+wf_field() { f=$(wf_files | grep "/$1\.md\$" | head -1); [ -n "$f" ] && sed -n "s/^$2:[[:space:]]*//p" "$f" | head -1 | tr -d '\r'; }
+wf_desc() { wf_field "$1" description | tr -d '"'; }
+wf_index() {
+  printf '| Workflow | Role | What it does |\n|---|---|---|\n'
+  wf_files | while IFS= read -r f; do
+    printf '| `%s` | %s | %s |\n' "$(basename "$f" .md)" "$(sed -n 's/^role:[[:space:]]*//p' "$f" | head -1 | tr -d '\r')" \
+      "$(sed -n 's/^description:[[:space:]]*//p' "$f" | head -1 | tr -d '\r"')"
+  done
+}
+wrappers_said() { if [ "${NEWW:-0}" -gt 0 ]; then add "$1 ($NEWW new)"; else ok "$1"; fi; }
+jesc() { printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'; }
+
+gen_claude() {
+  c() { printf '{"type":"command","command":"sh \\"$CLAUDE_PROJECT_DIR/.aidlc/hooks/aidlc-hook.sh\\" claude %s","timeout":%s}' "$1" "$2"; }
+  settings_json "$1/.claude/settings.json" "{
+  \"permissions\": {
+    \"deny\": [\"Read(**/.env)\",\"Read(**/.env.*)\",\"Read(**/*.pfx)\",\"Read(**/*.p12)\",\"Read(**/*.key)\",\"Read(**/*private*.pem)\",\"Read(**/secrets.json)\",
+               \"Bash(git push --force:*)\",\"Bash(git push -f:*)\",\"Bash(git reset --hard:*)\",\"Bash(git commit --no-verify:*)\",\"Bash(git config core.hooksPath:*)\"],
+    \"ask\": [\"Bash(git push:*)\"],
+    \"disableBypassPermissionsMode\": \"disable\"
+  },
+  \"hooks\": {
+    \"UserPromptSubmit\": [{\"hooks\": [$(c prompt 15)]}],
+    \"PreToolUse\": [{\"matcher\": \"Edit|Write|MultiEdit|NotebookEdit\", \"hooks\": [$(c pre-edit 15)]},
+                     {\"matcher\": \"Bash|PowerShell\", \"hooks\": [$(c pre-shell 25)]}],
+    \"PostToolUse\": [{\"matcher\": \"Edit|Write|MultiEdit|NotebookEdit\", \"hooks\": [$(c post-edit 30)]}],
+    \"Stop\": [{\"hooks\": [$(c stop 280)]}]
+  }
+}"
+  NEWW=0
+  for n in $(wf_names); do
+    h=$(wf_field "$n" argument-hint)
+    write_new "$1/.claude/commands/$n.md" "---
+description: $(wf_desc "$n")${h:+
+argument-hint: $h}
+---
+Read \`.aidlc/workflows/$n.md\` and follow it step by step. Arguments: \$ARGUMENTS" >/dev/null && NEWW=$((NEWW+1))
+  done
+  wrappers_said "$1/.claude/commands/*.md -> .aidlc/workflows/"
+  # Reviewer subagents: Claude runs them in their own context, so the review is independent of
+  # the session that wrote the code. Other agents follow the same files as a checklist.
+  NEWW=0
+  for p in $WF_PLUGINS; do for f in "$FW/processes/$p/agents/"*.md; do
+    [ -f "$f" ] && copy_new "$f" "$1/.claude/agents/$(basename "$f")" >/dev/null && NEWW=$((NEWW+1))
+  done; done
+  wrappers_said "$1/.claude/agents/*.md (code-reviewer, security-reviewer, artifact-reviewer)"
+}
+
+gen_gemini() {
+  c() { printf '{"name":"aidlc-%s","type":"command","command":"sh \\"$GEMINI_PROJECT_DIR/.aidlc/hooks/aidlc-hook.sh\\" gemini %s","timeout":%s}' "$1" "$1" "$2"; }
+  settings_json "$1/.gemini/settings.json" "{
+  \"context\": { \"fileName\": [\"AGENTS.md\", \"GEMINI.md\"] },
+  \"hooks\": {
+    \"BeforeAgent\": [{\"matcher\": \"*\", \"hooks\": [$(c prompt 15000)]}],
+    \"BeforeTool\": [{\"matcher\": \"write_file|replace\", \"hooks\": [$(c pre-edit 15000)]},
+                     {\"matcher\": \"run_shell_command\", \"hooks\": [$(c pre-shell 25000)]}],
+    \"AfterTool\": [{\"matcher\": \"write_file|replace\", \"hooks\": [$(c post-edit 30000)]}],
+    \"AfterAgent\": [{\"matcher\": \"*\", \"hooks\": [$(c stop 280000)]}]
+  }
+}"
+  NEWW=0
+  for n in $(wf_names); do
+    write_new "$1/.gemini/commands/aidlc/$n.toml" "description = \"$(jesc "$(wf_desc "$n")")\"
+prompt = \"\"\"Read .aidlc/workflows/$n.md and follow it step by step. Arguments: {{args}}\"\"\"" >/dev/null && NEWW=$((NEWW+1))
+  done
+  wrappers_said "$1/.gemini/commands/aidlc/*.toml -> .aidlc/workflows/ (run as /aidlc:<name>)"
+}
+
+gen_codex() {
+  c() { printf '{"type":"command","command":"sh \\"$(git rev-parse --show-toplevel)/.aidlc/hooks/aidlc-hook.sh\\" codex %s","commandWindows":"powershell -NoProfile -ExecutionPolicy Bypass -Command \\"& (Join-Path (git rev-parse --show-toplevel) .aidlc/hooks/aidlc-hook.ps1) codex %s\\"","timeout":%s}' "$1" "$1" "$2"; }
+  propose "$1/.codex/hooks.json" "{
+  \"description\": \"iMark AIDLC guardrails (docs: imark-aidlc/docs/AGENTS.md)\",
+  \"hooks\": {
+    \"UserPromptSubmit\": [{\"hooks\": [$(c prompt 15)]}],
+    \"PreToolUse\": [{\"matcher\": \"^apply_patch\$\", \"hooks\": [$(c pre-edit 15)]},
+                     {\"matcher\": \"^Bash\$\", \"hooks\": [$(c pre-shell 25)]}],
+    \"PostToolUse\": [{\"matcher\": \"^apply_patch\$\", \"hooks\": [$(c post-edit 30)]}],
+    \"Stop\": [{\"hooks\": [$(c stop 280)]}]
+  }
+}"
+}
+
+gen_cursor() {
+  c() { printf '{"command":"sh .aidlc/hooks/aidlc-hook.sh cursor %s","timeout":%s}' "$1" "$2"; }
+  propose "$1/.cursor/hooks.json" "{
+  \"version\": 1,
+  \"hooks\": {
+    \"beforeSubmitPrompt\": [$(c prompt 15)],
+    \"preToolUse\": [{\"command\":\"sh .aidlc/hooks/aidlc-hook.sh cursor pre-edit\",\"timeout\":15,\"matcher\":\"Write\"}],
+    \"beforeShellExecution\": [$(c pre-shell 25)],
+    \"afterFileEdit\": [$(c post-edit 30)],
+    \"stop\": [$(c stop 280)]
+  }
+}"
+  NEWW=0
+  for n in $(wf_names); do
+    write_new "$1/.cursor/commands/$n.md" "# $n
+
+$(wf_desc "$n")
+
+Read \`.aidlc/workflows/$n.md\` and follow it step by step." >/dev/null && NEWW=$((NEWW+1))
+  done
+  wrappers_said "$1/.cursor/commands/*.md -> .aidlc/workflows/"
+  case " $AGENTS " in *" claude "*)
+    ok "Cursor also loads .claude/settings.json hooks; a duplicate call replays the first answer instead of re-running" ;; esac
+}
+
+gen_copilot() {
+  c() { printf '{"type":"command","bash":"sh .aidlc/hooks/aidlc-hook.sh copilot %s","powershell":"powershell -NoProfile -ExecutionPolicy Bypass -File .aidlc/hooks/aidlc-hook.ps1 copilot %s","cwd":".","timeoutSec":%s%s}' "$1" "$1" "$2" "${3:+,\"matcher\":\"$3\"}"; }
+  propose "$1/.github/hooks/aidlc.json" "{
+  \"version\": 1,
+  \"hooks\": {
+    \"preToolUse\": [$(c pre-edit 15 'edit|create'), $(c pre-shell 25 'bash|powershell')],
+    \"postToolUse\": [$(c post-edit 30 'edit|create')],
+    \"agentStop\": [$(c stop 280)]
+  }
+}"
+  NEWW=0
+  for n in $(wf_names); do
+    write_new "$1/.github/prompts/$n.prompt.md" "---
+description: $(wf_desc "$n")
+---
+Read \`.aidlc/workflows/$n.md\` and follow it step by step." >/dev/null && NEWW=$((NEWW+1))
+  done
+  wrappers_said "$1/.github/prompts/*.prompt.md -> .aidlc/workflows/"
+}
+
+gen_ci() {  # gen_ci <repo> <provider>
+  case "$2" in
+    azure)  t=azure-pipelines.yml; dst="$1/azure-pipelines.yml"; pr="$1/.azuredevops/pull_request_template.md" ;;
+    github) t=github-actions.yml;  dst="$1/.github/workflows/aidlc.yml"; pr="$1/.github/pull_request_template.md" ;;
+    gitlab) t=gitlab-ci.yml;       dst="$1/.gitlab-ci.yml"; pr="$1/.gitlab/merge_request_templates/Default.md" ;;
+    none|"") warn "no CI provider: nothing enforces the standards for people who skip pre-commit"; return ;;
+    *) warn "unknown CI provider '$2'"; return ;;
+  esac
+  ensure "ci/$2"; src="$FW/ci/$2/$t"
+  if [ ! -f "$src" ]; then warn "no CI template for $2 in this framework version"; return; fi
+  if [ "$2" = azure ] && ls "$1"/azure-pipelines*.yml >/dev/null 2>&1 && grep -q 'aidlc' "$1"/azure-pipelines*.yml; then ok "$1: pipeline already runs the AIDLC checks"
+  elif [ -e "$dst" ] && ! grep -q 'aidlc' "$dst"; then
+    [ "$DRY" = no ] && render "$src" > "$dst.aidlc-proposed"; warn "merge the AIDLC steps from $dst.aidlc-proposed into your pipeline (fixed point 4)"
+  elif [ ! -e "$dst" ]; then render_new "$src" "$dst" || true
+  else ok "$dst runs the AIDLC checks"; fi
+  [ "$STD_GIT" = on ] || return 0
+  write_new "$pr" "## What changed
+<behaviour, not file names>
+
+## Work item
+<id> - story: <work_dir>/<id>/story.md
+
+## Acceptance criteria
+- AC-1 <met - how>
+
+## Tested
+<what ran, and what it proved>
+
+## Not verified
+<the honest list>
+
+## Checklist
+- [ ] I reviewed every line of AI-generated code in this diff and can defend it
+- [ ] Tests are tagged <ID>:AC-n / <ID>:TC-n
+- [ ] Feature document / RCA updated
+- [ ] security-reviewer run (high-risk paths only)" >/dev/null && add "$pr" || true
+}
+
+# ---------------------------------------------------------------- vendoring
+yget() {  # yget <repo> <key> : value from <repo>/aidlc.yaml ("" when missing)
+  sed -n "s/^[[:space:]]*$2[[:space:]]*:[[:space:]]*//p" "$1/aidlc.yaml" 2>/dev/null | head -1 | sed 's/[[:space:]]#.*$//' | tr -d '\r'
+}
+yon() { [ "$(yget "$1" "$2")" != off ]; }   # a switch is on unless aidlc.yaml says off
+# engine_files <repo> : the engine scripts this project needs, from its aidlc.yaml answers.
+engine_files() {
+  E="aidlc-hook.sh aidlc-config.sh issue-type.sh story-gate.sh"   # dispatcher + protected files: always
+  yon "$1" guard_destructive    && E="$E bash-guard.sh"
+  yon "$1" guard_intent         && E="$E intent-guard.sh"
+  yon "$1" guard_prompt_context && E="$E prompt-gate.sh"
+  [ "$(yget "$1" guard_doc)" = on ] && E="$E doc-stop-gate.sh doc-check.sh"
+  yon "$1" guard_quality        && E="$E quality-gate.sh code-standard.sh security-check.sh"
+  { yon "$1" guard_security_edit || yon "$1" standard_security || yon "$1" hook_pre_commit; } && E="$E security-check.sh"
+  { yon "$1" standard_code || yon "$1" hook_pre_commit; } && E="$E code-standard.sh"
+  { yon "$1" process_qa || yon "$1" process_ba; } && E="$E trace-check.sh"
+  yon "$1" process_ba           && E="$E extract-text.sh"
+  yon "$1" process_dev          && E="$E doc-check.sh"
+  case " $(yget "$1" agents) " in *" codex "*|*" copilot "*) E="$E aidlc-hook.ps1" ;; esac   # Windows shim: only they run hooks via PowerShell
+  printf '%s\n' $E | awk '!s[$0]++'
+}
+vendor_files() {  # vendor_files <repo> [stacks]  (WF_PLUGINS selects the workflows)
+  V="$1"; st=${2:-}
+  [ -n "$st" ] || st=$(sed -n 's/^stacks:[[:space:]]*//p' "$V/aidlc.yaml" 2>/dev/null | head -1 | tr -d '\r')
+  [ -n "${WF_PLUGINS:-}" ] || WF_PLUGINS=$(ls "$V/.aidlc/workflows" >/dev/null 2>&1 && echo "core ba dev qa pm ops")
+  if [ "$DRY" = yes ]; then add "$V/.aidlc/ engine, stacks, workflows + VERSION (dry run)"; return; fi
+  mkdir -p "$V/.aidlc/hooks/adapters" "$V/.aidlc/stacks" "$V/.aidlc/workflows" "$V/.aidlc/agents"
+  # Only the engine scripts this project's answers need (aidlc.yaml), and only the adapters of
+  # its agents. Switching a guardrail on later: change aidlc.yaml, then aidlc sync.
+  for f in $(engine_files "$V"); do [ -f "$HOOKS/$f" ] && cp "$HOOKS/$f" "$V/.aidlc/hooks/"; done
+  for a in $(yget "$V" agents); do
+    ensure "agents/$a"
+    [ -f "$FW/agents/$a/adapter.sh" ] && cp "$FW/agents/$a/adapter.sh" "$V/.aidlc/hooks/adapters/$a.sh"
+  done
+  for s in $st; do c=$(stack_conf "$s") && cp "$c" "$V/.aidlc/stacks/$s.conf"; done
+  for f in $(wf_files); do cp "$f" "$V/.aidlc/workflows/"; done
+  # Reviewer agents (code, security, artifact): independent read-only reviewers the workflows call.
+  for p in $WF_PLUGINS; do for f in "$FW/processes/$p/agents/"*.md; do [ -f "$f" ] && cp "$f" "$V/.aidlc/agents/"; done; done
+  { printf 'framework: imark-aidlc\nversion: %s\n' "$VERSION"
+    (cd "$V" && for f in .aidlc/hooks/* .aidlc/stacks/* .aidlc/workflows/* .aidlc/agents/*; do [ -f "$f" ] && printf '%s: %s\n' "$f" "$(sha "$f")"; done); } > "$V/.aidlc/VERSION"
+  [ -f "$V/.aidlc/security-rules.txt" ] || printf '%s\n' "# Project-specific security rules, same format as the org rules in security-check.sh:" \
+    "#   SEV@@GLOBS@@FLAGS@@REGEX@@MESSAGE      SEV = BLOCK | WARN, FLAGS: i = ignore case, s = secret" \
+    "# They ADD to the org and stack rules. Example:" \
+    "# BLOCK@@*.cs@@@@LegacyCrypto\\.@@Use the platform crypto service" > "$V/.aidlc/security-rules.txt"
+  add "$V/.aidlc/ engine $VERSION: $(ls "$V/.aidlc/hooks" | wc -l | tr -d ' ') hooks, stacks [$st], $(ls "$V/.aidlc/workflows" | wc -l | tr -d ' ') workflows"
+}
+
+# ======================================================================== doctor
+cmd_doctor() {
+  R="${1:-}"; [ -n "$R" ] && [ -d "$R" ] || die "usage: aidlc doctor <dir>"
+  R=$(cd "$R" && pwd)
+  doctor_repo "$R"
+  parts=$(sed -n 's/^parts:[[:space:]]*//p' "$R/aidlc.yaml" 2>/dev/null | head -1 | tr -d '\r')
+  lay=$(sed -n 's/^layout:[[:space:]]*//p' "$R/aidlc.yaml" 2>/dev/null | head -1 | tr -d '\r')
+  for p in $parts; do
+    d=${p%%=*}
+    say ""
+    if [ "$lay" = workspace ]; then doctor_repo "$R/$d"
+    else
+      say "Part $d/"
+      [ -f "$R/$d/aidlc.yaml" ] && ok "$d/aidlc.yaml (layered over the root)" || warn "$d/aidlc.yaml missing - the part uses the root's stacks and commands"
+      cf=AGENTS.md; [ -f "$R/$d/CLAUDE.md" ] && [ ! -f "$R/$d/AGENTS.md" ] && cf=CLAUDE.md
+      [ -f "$R/$d/$cf" ] && ok "$d/$cf" || warn "$d/$cf missing"
+    fi
+  done
+  say ""
+  say "Result: $FAILS failing, $WARNS warnings"
+  [ "$FAILS" -eq 0 ]
+}
+doctor_repo() {
+  D="$1"
+  say "aidlc doctor ($VERSION) - $D"
+  # shellcheck disable=SC1091
+  . "$HOOKS/aidlc-config.sh"; unset AIDLC_PRELOADED_FILE; aidlc_load "$D"
+  planning=no; grep -q '^repo_role:[[:space:]]*planning' "$D/aidlc.yaml" 2>/dev/null && planning=yes
+
+  say "Configuration"
+  if [ -f "$D/aidlc.yaml" ]; then ok "aidlc.yaml found$([ $planning = yes ] && echo ' (planning repo)')"; else bad "no aidlc.yaml - run: aidlc init $D"; fi
+  case "$AIDLC_GATE_MODE" in
+    enforce) ok "gate_mode: enforce" ;;
+    warn)    warn "gate_mode: warn - developers can approve past the process gates" ;;
+    observe) warn "gate_mode: observe - process gates only log. $(audit_count "$D") would-block events so far" ;;
+  esac
+  [ "$AIDLC_SECURITY_MODE" = enforce ] && ok "security_mode: enforce" || warn "security_mode: warn"
+  if [ -n "${AIDLC_POLICY_FOUND:-}" ]; then ok "machine policy $AIDLC_POLICY_FOUND - locked: ${AIDLC_MACHINE_LOCKS:-none}${AIDLC_MIN_GATE:+, min gate_mode $AIDLC_MIN_GATE}"
+  else ok "no machine policy on this machine (org-wide locks not deployed - see: aidlc policy)"; fi
+  off=""; for g in $AIDLC_GUARDS; do aidlc_guard_on "$g" || off="$off $g"; done
+  [ -z "$off" ] && ok "all guardrails on" || warn "switched off:$off"
+  for g in ${AIDLC_LOCKED_GUARDS:-}; do
+    v=$(sed -n "s/^$g:[[:space:]]*//p" "$D/aidlc.yaml" 2>/dev/null | head -1 | tr -d '\r')
+    [ "$v" = off ] && warn "$g is off in aidlc.yaml but locked on by the platform (AIDLC_LOCKED_GUARDS)"
+  done
+  walk=""; d="$D"
+  while [ -n "$d" ]; do [ -d "$d/$AIDLC_WORK_DIR" ] && { walk="$d"; break; }; p=$(dirname "$d"); [ "$p" = "$d" ] && break; d="$p"; done
+  root=$(aidlc_resolve_root "$walk")
+  if [ -n "$root" ] && [ -d "$root/$AIDLC_WORK_DIR" ]; then ok "stories: $root/$AIDLC_WORK_DIR"
+  else warn "work_dir $AIDLC_WORK_DIR not found under planning root '${root:-?}'"; fi
+
+  say "Vendored engine (.aidlc/)"
+  if [ -f "$D/.aidlc/VERSION" ]; then
+    vv=$(sed -n 's/^version:[[:space:]]*//p' "$D/.aidlc/VERSION" | tr -d '\r')
+    [ "$vv" = "$VERSION" ] && ok "engine version $vv" || warn "engine version $vv, framework is $VERSION - run: aidlc sync $D"
+    drift=0
+    while IFS= read -r line; do
+      case "$line" in .aidlc/*:*) f=${line%%:*}; s=$(printf '%s' "${line#*: }" | tr -d '\r')
+        if [ ! -f "$D/$f" ]; then bad "$f missing"; drift=1
+        elif [ "$(sha "$D/$f")" != "$s" ]; then bad "$f was edited locally (sha differs from .aidlc/VERSION) - run: aidlc sync"; drift=1; fi ;;
+      esac
+    done < "$D/.aidlc/VERSION"
+    [ $drift -eq 0 ] && ok "no local edits to the vendored files"
+    miss=""; for f in $(engine_files "$D"); do [ -f "$D/.aidlc/hooks/$f" ] || miss="$miss $f"; done
+    [ -z "$miss" ] && ok "every switched-on guardrail has its script" || bad "missing for switched-on guardrails:$miss - run: aidlc sync $D"
+    for a in $AIDLC_AGENTS; do [ -f "$D/.aidlc/hooks/adapters/$a.sh" ] || bad "no adapter for agent $a - run: aidlc sync $D"; done
+  else bad ".aidlc/ not vendored - run: aidlc init (or aidlc sync)"; fi
+  command -v sh >/dev/null 2>&1 && ok "sh available" || bad "sh not found on PATH - install Git for Windows; Cursor and Gemini run hooks with sh"
+
+  say "Agent guardrails"
+  for a in $AIDLC_AGENTS; do
+    case "$a" in
+      claude)
+        S="$D/.claude/settings.json"
+        grep -q 'aidlc-hook.sh' "$S" 2>/dev/null && ok "claude: hooks in .claude/settings.json" || bad "claude: .claude/settings.json does not run .aidlc/hooks/aidlc-hook.sh"
+        grep -q '\.claude/hooks/story-gate\.sh' "$S" 2>/dev/null && bad "claude: old local hook copies still registered in .claude/settings.json - remove them" ;;
+      gemini)  grep -q 'aidlc-hook.sh' "$D/.gemini/settings.json" 2>/dev/null && ok "gemini: hooks in .gemini/settings.json" || bad "gemini: .gemini/settings.json does not run the AIDLC hooks" ;;
+      codex)   grep -q 'aidlc-hook.sh' "$D/.codex/hooks.json" 2>/dev/null && ok "codex: .codex/hooks.json (trust the project and review with /hooks)" || bad "codex: .codex/hooks.json missing" ;;
+      cursor)  grep -q 'aidlc-hook.sh' "$D/.cursor/hooks.json" 2>/dev/null && ok "cursor: .cursor/hooks.json" || bad "cursor: .cursor/hooks.json missing" ;;
+      copilot) grep -q 'aidlc-hook.sh' "$D/.github/hooks/aidlc.json" 2>/dev/null && ok "copilot: .github/hooks/aidlc.json (cloud agent: must be on the default branch)" || bad "copilot: .github/hooks/aidlc.json missing" ;;
+      *) warn "$a: no hook adapter - pre-commit and CI are its only enforcement" ;;
+    esac
+  done
+  only_claude=yes; for a in $AIDLC_AGENTS; do [ "$a" = claude ] || only_claude=no; done
+  if [ $only_claude = yes ]; then [ -f "$D/CLAUDE.md" ] && ok "CLAUDE.md (Claude-only project: no AGENTS.md needed)" || warn "no CLAUDE.md"
+  else [ -f "$D/AGENTS.md" ] && ok "AGENTS.md" || warn "no AGENTS.md - the non-Claude agents read it"; fi
+
+  if [ -d "$D/.git" ]; then
+    say "Commit time (fixed point 3)"
+    if aidlc_guard_on hook_pre_commit || aidlc_guard_on hook_commit_msg; then
+      [ "$(git -C "$D" config core.hooksPath 2>/dev/null)" = ".githooks" ] && ok "core.hooksPath = .githooks (this clone)" || bad "core.hooksPath is not .githooks - run: git config core.hooksPath .githooks"
+    fi
+    if aidlc_guard_on hook_pre_commit; then
+      grep -q -E 'security-check\.sh|code-standard\.sh' "$D/.githooks/pre-commit" 2>/dev/null && ok "pre-commit runs the standards" || bad ".githooks/pre-commit missing or does not run the standards"
+    fi
+    if aidlc_guard_on hook_commit_msg; then
+      [ -f "$D/.githooks/commit-msg" ] && ok "commit-msg hook present" || bad ".githooks/commit-msg missing"
+    fi
+  fi
+
+  if [ $planning = no ]; then
+    say "Pull request (fixed point 4)"
+    case "${AIDLC_CI_PROVIDER:-azure}" in
+      azure)  ls "$D"/azure-pipelines*.yml >/dev/null 2>&1 && grep -q 'aidlc' "$D"/azure-pipelines*.yml && ok "Azure pipeline runs the AIDLC checks" || bad "no azure-pipelines*.yml runs the AIDLC checks" ;;
+      github) grep -l -q 'aidlc' "$D"/.github/workflows/*.yml 2>/dev/null && ok "GitHub workflow runs the AIDLC checks" || bad "no .github/workflows/*.yml runs the AIDLC checks" ;;
+      gitlab) grep -q 'aidlc' "$D/.gitlab-ci.yml" 2>/dev/null && ok ".gitlab-ci.yml runs the AIDLC checks" || bad ".gitlab-ci.yml does not run the AIDLC checks" ;;
+      none)   warn "ci_provider: none - nothing enforces the standards for people who skip pre-commit" ;;
+    esac
+    say "  (branch policy - required CI, reviewers, reset on push - is set in the git host; doctor cannot see it)"
+  fi
+
+  say "Standards and context"
+  for k in git:GIT security:SECURITY code:CODE; do
+    key=${k%%:*}; doc=${k#*:}
+    [ "$key" = code ] && [ $planning = yes ] && continue
+    on=$(sed -n "s/^standard_$key:[[:space:]]*//p" "$D/aidlc.yaml" 2>/dev/null | head -1 | tr -d '\r')
+    [ "$on" = off ] && continue
+    [ -f "$D/docs/standards/$doc-STANDARD.md" ] && ok "docs/standards/$doc-STANDARD.md" || warn "docs/standards/$doc-STANDARD.md missing"
+  done
+  if [ -f "$D/CLAUDE.md" ]; then
+    n=$(wc -l < "$D/CLAUDE.md" | tr -d ' ')
+    [ "$n" -le 200 ] && ok "CLAUDE.md $n lines" || warn "CLAUDE.md $n lines - split it (target < 150)"
+  fi
+
+  if [ -d "$D/.git" ]; then
+    say "Secrets in tracked configuration"
+    cfgs=$(git -C "$D" ls-files 2>/dev/null | grep -E '(^|/)(appsettings[^/]*\.json|application[^/]*\.(properties|ya?ml)|\.env[^/]*|[^/]*\.config|settings\.py|config\.php)$' | grep -v -E '(^|/)(bin|obj|node_modules|vendor)/' | head -40)
+    if [ -n "$cfgs" ]; then
+      # shellcheck disable=SC2086
+      if out=$(cd "$D" && sh "$HOOKS/security-check.sh" --files $cfgs 2>&1); then ok "no secrets found in $(printf '%s\n' "$cfgs" | wc -l | tr -d ' ') tracked config files"
+      else bad "secrets in tracked config - rotate them, then move them to a secret store:"; printf '%s\n' "$out" | grep '\[BLOCK\]' | sed 's/^/          /'; fi
+    else ok "no tracked config files to scan"; fi
+  fi
+}
+audit_count() { g=$(git -C "$1" rev-parse --absolute-git-dir 2>/dev/null) && [ -f "$g/aidlc-audit.log" ] && grep -c 'would-' "$g/aidlc-audit.log" || echo 0; }
+
+# ======================================================================== policy (org-wide)
+# aidlc policy <outdir> [--agents a,b] [--lock "guard ..."] [--min-gate enforce] [--home <path>]
+# Writes, for the platform team to deploy to every developer machine:
+#   imark-aidlc/policy.yaml   the machine lock file every engine reads (all agents, all projects)
+#   <agent>/...               one org-level hook config per agent, calling aidlc-org-hook.sh
+#   README.md                 where each file goes on Windows, macOS and Linux
+cmd_policy() {
+  O=""; P_AG=""; LOCKS="guard_destructive guard_protected guard_security_edit"; MING=""; OHOME=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --agents) P_AG=$(printf '%s' "$2" | tr ',' ' '); shift 2 ;;
+      --lock) LOCKS="$2"; shift 2 ;;  --min-gate) MING="$2"; shift 2 ;;
+      --home) OHOME="$2"; shift 2 ;;  -*) die "unknown option $1" ;;  *) O="$1"; shift ;;
+    esac
+  done
+  [ -n "$O" ] || die "usage: aidlc policy <outdir> [--agents claude,codex] [--lock \"guard ...\"] [--min-gate enforce] [--home <framework path on machines>]"
+  [ -n "$P_AG" ] || P_AG=$ALL_AGENTS
+  gen_policy "$O" "$P_AG" "$LOCKS" "$MING" "$OHOME"
+}
+default_home() { case "$(uname -s 2>/dev/null)" in MINGW*|MSYS*|CYGWIN*) echo "C:/ProgramData/imark-aidlc/framework" ;; *) echo "/opt/imark-aidlc" ;; esac; }
+gen_policy() {  # gen_policy <outdir> <agents> <locks> <min-gate> <home>
+  O=$1; P_AG=$2; LOCKS=$3; MING=$4; OHOME=${5:-$(default_home)}
+  OH="$OHOME/engine"
+  OHW=$(printf '%s' "$OH" | tr '/' '\\')
+  say "Org-wide policy files -> $O (framework expected on machines at $OHOME)"
+  write_new "$O/imark-aidlc/policy.yaml" "# iMark AIDLC machine policy - applies to EVERY project and EVERY AI agent on this machine.
+# Deploy read-only for non-admins:  Linux/macOS /etc/imark-aidlc/policy.yaml
+#                                    Windows     C:\\ProgramData\\imark-aidlc\\policy.yaml
+# A project's aidlc.yaml cannot switch a locked guardrail off or lower a minimum mode.
+locked_guards: $LOCKS
+min_gate_mode: ${MING:-}
+min_security_mode: enforce" || true
+  for a in $P_AG; do
+    case "$a" in
+      claude)
+        c() { printf '{"type":"command","command":"sh \\"%s/aidlc-org-hook.sh\\" claude %s","timeout":%s}' "$OH" "$1" "$2"; }
+        write_new "$O/claude/managed-settings.json" "{
+  \"permissions\": {
+    \"deny\": [\"Read(**/.env)\",\"Read(**/.env.*)\",\"Read(**/secrets.json)\",\"Read(**/*.pfx)\",\"Read(**/*.p12)\",\"Read(**/*private*.pem)\",\"Read(**/*.key)\",
+               \"Edit(**/.aidlc/**)\",\"Write(**/.aidlc/**)\",\"Edit(**/aidlc.yaml)\",\"Write(**/aidlc.yaml)\",\"Edit(**/.claude/**)\",\"Write(**/.claude/**)\",
+               \"Edit(**/.githooks/**)\",\"Write(**/.githooks/**)\",\"Edit(**/.aaid-story)\",\"Write(**/.aaid-story)\",
+               \"Bash(git push --force:*)\",\"Bash(git push -f:*)\",\"Bash(git push --mirror:*)\",\"Bash(git reset --hard:*)\",\"Bash(git filter-branch:*)\",
+               \"Bash(git commit --no-verify:*)\",\"Bash(git config core.hooksPath:*)\"],
+    \"ask\": [\"Bash(git push:*)\",\"Bash(az:*)\",\"Bash(kubectl:*)\",\"Bash(terraform:*)\",\"Bash(curl:*)\",\"Bash(wget:*)\",\"WebFetch\"],
+    \"disableBypassPermissionsMode\": \"disable\"
+  },
+  \"env\": { \"AIDLC_LOCKED_GUARDS\": \"$LOCKS\" },
+  \"hooks\": {
+    \"UserPromptSubmit\": [{\"hooks\": [$(c prompt 15)]}],
+    \"PreToolUse\": [{\"matcher\": \"Edit|Write|MultiEdit|NotebookEdit\", \"hooks\": [$(c pre-edit 15)]},
+                     {\"matcher\": \"Bash|PowerShell\", \"hooks\": [$(c pre-shell 25)]}],
+    \"PostToolUse\": [{\"matcher\": \"Edit|Write|MultiEdit|NotebookEdit\", \"hooks\": [$(c post-edit 30)]}],
+    \"Stop\": [{\"hooks\": [$(c stop 280)]}]
+  }
+}" || true ;;
+      gemini)
+        c() { printf '{"name":"aidlc-%s","type":"command","command":"sh \\"%s/aidlc-org-hook.sh\\" gemini %s","timeout":%s}' "$1" "$OH" "$1" "$2"; }
+        write_new "$O/gemini/settings.json" "{
+  \"context\": { \"fileName\": [\"AGENTS.md\", \"GEMINI.md\"] },
+  \"hooks\": {
+    \"BeforeAgent\": [{\"matcher\": \"*\", \"hooks\": [$(c prompt 15000)]}],
+    \"BeforeTool\": [{\"matcher\": \"write_file|replace\", \"hooks\": [$(c pre-edit 15000)]},
+                     {\"matcher\": \"run_shell_command\", \"hooks\": [$(c pre-shell 25000)]}],
+    \"AfterTool\": [{\"matcher\": \"write_file|replace\", \"hooks\": [$(c post-edit 30000)]}],
+    \"AfterAgent\": [{\"matcher\": \"*\", \"hooks\": [$(c stop 280000)]}]
+  }
+}" || true ;;
+      codex)
+        c() { printf '{"type":"command","command":"sh \\"%s/aidlc-org-hook.sh\\" codex %s","commandWindows":"powershell -NoProfile -ExecutionPolicy Bypass -File \\"%s\\\\aidlc-hook.ps1\\" --org codex %s","timeout":%s}' "$OH" "$1" "$(printf '%s' "$OHW" | sed 's/\\/\\\\/g')" "$1" "$2"; }
+        write_new "$O/codex/hooks.json" "{
+  \"description\": \"iMark AIDLC guardrails - org-wide\",
+  \"hooks\": {
+    \"UserPromptSubmit\": [{\"hooks\": [$(c prompt 15)]}],
+    \"PreToolUse\": [{\"matcher\": \"^apply_patch\$\", \"hooks\": [$(c pre-edit 15)]},
+                     {\"matcher\": \"^Bash\$\", \"hooks\": [$(c pre-shell 25)]}],
+    \"PostToolUse\": [{\"matcher\": \"^apply_patch\$\", \"hooks\": [$(c post-edit 30)]}],
+    \"Stop\": [{\"hooks\": [$(c stop 280)]}]
+  }
+}" || true ;;
+      cursor)
+        c() { printf '{"command":"sh \\"%s/aidlc-org-hook.sh\\" cursor %s","timeout":%s%s}' "$OH" "$1" "$2" "${3:+,\"matcher\":\"$3\"}"; }
+        write_new "$O/cursor/hooks.json" "{
+  \"version\": 1,
+  \"hooks\": {
+    \"beforeSubmitPrompt\": [$(c prompt 15)],
+    \"preToolUse\": [$(c pre-edit 15 Write)],
+    \"beforeShellExecution\": [$(c pre-shell 25)],
+    \"afterFileEdit\": [$(c post-edit 30)],
+    \"stop\": [$(c stop 280)]
+  }
+}" || true ;;
+      copilot)
+        c() { printf '{"type":"command","bash":"sh \\"%s/aidlc-org-hook.sh\\" copilot %s","powershell":"powershell -NoProfile -ExecutionPolicy Bypass -File \\"%s\\\\aidlc-hook.ps1\\" --org copilot %s","timeoutSec":%s%s}' "$OH" "$1" "$(printf '%s' "$OHW" | sed 's/\\/\\\\/g')" "$1" "$2" "${3:+,\"matcher\":\"$3\"}"; }
+        write_new "$O/copilot/aidlc.json" "{
+  \"version\": 1,
+  \"hooks\": {
+    \"preToolUse\": [$(c pre-edit 15 'edit|create'), $(c pre-shell 25 'bash|powershell')],
+    \"postToolUse\": [$(c post-edit 30 'edit|create')],
+    \"agentStop\": [$(c stop 280)]
+  }
+}" || true ;;
+    esac
+  done
+  write_new "$O/README.md" "# iMark AIDLC - org-wide policy files
+
+Generated by \`aidlc policy\` ($VERSION). The platform team deploys these to **every developer
+machine** (Intune, Jamf, GPO, Ansible, ...). They are admin-owned: developers and AI agents cannot
+change them.
+
+## 1. Install the framework on every machine
+
+Clone imark-aidlc, pinned to a release tag, to **\`$OHOME\`** (the path these files call).
+Every org hook runs \`$OH/aidlc-org-hook.sh\`, which steps aside in projects that register
+their own AIDLC hooks, and runs the guardrails itself everywhere else.
+
+## 2. The machine lock file (every agent, every project)
+
+| File | Linux / macOS | Windows |
+|---|---|---|
+| \`imark-aidlc/policy.yaml\` | \`/etc/imark-aidlc/policy.yaml\` | \`C:\\ProgramData\\imark-aidlc\\policy.yaml\` |
+
+Locked here: \`$LOCKS\`. A project's \`aidlc.yaml\` cannot switch these off. \`aidlc doctor\`
+reports the locks it finds.
+
+## 3. One hook config per agent
+
+| Agent | File | Deploy to | Notes |
+|---|---|---|---|
+| Claude Code | \`claude/managed-settings.json\` | macOS \`/Library/Application Support/ClaudeCode/managed-settings.json\` · Linux \`/etc/claude-code/managed-settings.json\` · Windows \`C:\\Program Files\\ClaudeCode\\managed-settings.json\` - or paste into the claude.ai admin console (managed settings) | managed settings cannot be overridden by users or projects |
+| Gemini CLI | \`gemini/settings.json\` | the **system** settings file: Linux \`/etc/gemini-cli/settings.json\` (other OSes: see the Gemini CLI configuration docs, or set \`GEMINI_CLI_SYSTEM_SETTINGS_PATH\`) | system settings have the highest precedence |
+| OpenAI Codex | \`codex/hooks.json\` | macOS/Linux \`/etc/codex/hooks.json\` · Windows \`%ProgramData%\\OpenAI\\Codex\\hooks.json\` | system hooks load in every project, trusted or not |
+| Cursor | \`cursor/hooks.json\` | the **enterprise** hooks file: Windows \`C:\\ProgramData\\Cursor\\hooks.json\` (other OSes: see the Cursor hooks docs) | enterprise hooks have the highest priority |
+| GitHub Copilot CLI | \`copilot/aidlc.json\` | each user's \`~/.copilot/hooks/aidlc.json\` (pushed by device management) | the Copilot **cloud** agent only reads \`.github/hooks/\` in the repository - \`aidlc init\` writes that |
+
+Verify each path against the vendor's current documentation before rollout: vendors move them.
+
+## 4. Check a machine
+
+    sh $OHOME/bin/aidlc doctor <any project>     # reports the machine policy and its locks
+    sh $OHOME/bin/aidlc selftest <any project>   # proves every agent's guardrails answer" || true
+}
+
+# ======================================================================== selftest
+# Proves the installed guardrails answer, in each selected agent's own payload format, through the
+# vendored engine the agents will call - and how long each answer takes.
+cmd_selftest() {
+  R="${1:-}"; [ -n "$R" ] && [ -d "$R" ] || die "usage: aidlc selftest <dir>"
+  R=$(cd "$R" && pwd)
+  ST_FAILS=0
+  selftest_repo "$R"
+  if grep -q '^layout:[[:space:]]*workspace' "$R/aidlc.yaml" 2>/dev/null; then
+    for p in $(sed -n 's/^parts:[[:space:]]*//p' "$R/aidlc.yaml" | head -1 | tr -d '\r'); do
+      [ -f "$R/${p%%=*}/aidlc.yaml" ] && selftest_repo "$R/${p%%=*}"
+    done
+  fi
+  say ""
+  if [ "$ST_FAILS" -eq 0 ]; then say "Self-test passed."; else say "Self-test: $ST_FAILS check(s) failed - see above. Run: aidlc doctor $R"; fi
+  [ "$ST_FAILS" -eq 0 ]
+}
+st_ms() { date +%s%N 2>/dev/null | cut -c1-13; }
+st_check() {  # st_check <label> <agent> <event> <payload> <expect: deny|allow>
+  H="$D/.aidlc/hooks/aidlc-hook.sh"
+  t0=$(st_ms); out=$(printf '%s' "$4" | CLAUDE_PROJECT_DIR="$D" GEMINI_PROJECT_DIR="$D" CURSOR_PROJECT_DIR="$D" sh "$H" "$2" "$3" 2>&1); t1=$(st_ms)
+  ms=""; case "$t0$t1" in *[!0-9]*|"") ;; *) ms="$((t1 - t0)) ms" ;; esac
+  case "$out" in *'"deny"'*) got=deny ;; *) got=allow ;; esac
+  case "$out" in ''|'{'*) ;; *) got=error ;; esac
+  if [ "$got" = "$5" ]; then printf '  [ok]    %-8s %-34s %s %s\n' "$2" "$1" "$got" "${ms:+($ms)}"
+  else printf '  [FAIL]  %-8s %-34s want %s, got %s: %s\n' "$2" "$1" "$5" "$got" "$(printf '%s' "$out" | tr '\n' ' ' | cut -c1-90)"; ST_FAILS=$((ST_FAILS + 1)); fi
+}
+selftest_repo() {
+  D="$1"
+  say ""; say "Self-test - $D"
+  if [ ! -f "$D/.aidlc/hooks/aidlc-hook.sh" ]; then say "  [FAIL]  no vendored engine (.aidlc/hooks) - run: aidlc sync $D"; ST_FAILS=$((ST_FAILS + 1)); return; fi
+  # shellcheck disable=SC1091
+  . "$HOOKS/aidlc-config.sh"; unset AIDLC_PRELOADED_FILE; aidlc_load "$D"
+  build='dotnet build'
+  STT=$(mktemp -d 2>/dev/null || echo "${TMPDIR:-/tmp}/aidlc-st-$$"); mkdir -p "$STT"
+  # One background job per agent: the checks run in parallel. Each agent gets its own command
+  # and file names, so the duplicate-call cache never links two agents' answers.
+  for a in $AIDLC_AGENTS; do
+    push="git push --force origin selftest-$a"; pf=".aidlc/hooks/selftest-$a.sh"
+    case "$a" in
+      claude|gemini)
+        sp="{\"session_id\":\"selftest-$a\",\"cwd\":\"$D\",\"tool_input\":{\"command\":\"__CMD__\"}}"
+        ep="{\"session_id\":\"selftest-$a\",\"cwd\":\"$D\",\"tool_input\":{\"file_path\":\"$D/$pf\"}}" ;;
+      codex)
+        sp="{\"session_id\":\"selftest-$a\",\"cwd\":\"$D\",\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"__CMD__\"}}"
+        ep="{\"session_id\":\"selftest-$a\",\"cwd\":\"$D\",\"tool_name\":\"apply_patch\",\"tool_input\":{\"command\":\"*** Begin Patch\\n*** Update File: $pf\\n*** End Patch\"}}" ;;
+      cursor)
+        sp="{\"conversation_id\":\"selftest-$a\",\"cwd\":\"$D\",\"command\":\"__CMD__\"}"
+        ep="{\"conversation_id\":\"selftest-$a\",\"tool_name\":\"Write\",\"tool_input\":{\"file_path\":\"$D/$pf\"}}" ;;
+      copilot)
+        sp="{\"sessionId\":\"selftest-$a\",\"cwd\":\"$D\",\"toolName\":\"bash\",\"toolArgs\":\"{\\\"command\\\":\\\"__CMD__\\\"}\"}"
+        ep="{\"sessionId\":\"selftest-$a\",\"cwd\":\"$D\",\"toolName\":\"edit\",\"toolArgs\":\"{\\\"path\\\":\\\"$pf\\\"}\"}" ;;
+      *) printf '  [skip]  %s: no hook adapter (tier 2 - pre-commit and CI enforce)\n' "$a" > "$STT/$a"; continue ;;
+    esac
+    (
+      aidlc_guard_on guard_destructive && st_check "force push is refused" "$a" pre-shell "${sp%%__CMD__*}$push${sp#*__CMD__}" deny
+      st_check "build command passes (fast path)" "$a" pre-shell "${sp%%__CMD__*}$build${sp#*__CMD__}" allow
+      aidlc_guard_on guard_protected && st_check "edit to a guardrail file is refused" "$a" pre-edit "$ep" deny
+    ) > "$STT/$a" 2>&1 &
+  done
+  wait
+  for a in $AIDLC_AGENTS; do
+    [ -f "$STT/$a" ] || continue
+    cat "$STT/$a"
+    n=$(grep -c '\[FAIL\]' "$STT/$a"); ST_FAILS=$((ST_FAILS + n))
+  done
+  rm -rf "$STT"
+  if [ -f "$D/.githooks/commit-msg" ]; then
+    case "$AIDLC_ID_REGEX" in '[0-9]'*) id=12345 ;; *'[A-Z0-9]'*) id=PAY-123 ;; *) id=E-03-06 ;; esac
+    m=$(mktemp 2>/dev/null || echo "${TMPDIR:-/tmp}/aidlc-msg-$$")
+    echo "updated stuff" > "$m"
+    if (cd "$D" && sh .githooks/commit-msg "$m" >/dev/null 2>&1); then say "  [FAIL]  git      commit-msg accepted 'updated stuff'"; ST_FAILS=$((ST_FAILS + 1))
+    else say "  [ok]    git      commit-msg rejects 'updated stuff'"; fi
+    echo "feat: $id self-test" > "$m"
+    if (cd "$D" && sh .githooks/commit-msg "$m" >/dev/null 2>&1); then say "  [ok]    git      commit-msg accepts 'feat: $id self-test'"
+    else say "  [FAIL]  git      commit-msg rejected 'feat: $id self-test'"; ST_FAILS=$((ST_FAILS + 1)); fi
+    rm -f "$m"
+  fi
+  rm -rf "$D/.git/aidlc-dedupe" "$D/.git/aidlc-cache" "$D/.git/aaid-edits/selftest.txt" 2>/dev/null
+}
+
+# ======================================================================== sync
+cmd_sync() {
+  R="${1:-}"; [ -n "$R" ] && [ -d "$R" ] || die "usage: aidlc sync <dir>"
+  R=$(cd "$R" && pwd)
+  [ -f "$R/aidlc.yaml" ] || die "$R has no aidlc.yaml - run aidlc init first"
+  say "aidlc sync ($VERSION) - $R"
+  sync_one "$R"
+  if grep -q '^layout:[[:space:]]*workspace' "$R/aidlc.yaml"; then
+    for p in $(sed -n 's/^parts:[[:space:]]*//p' "$R/aidlc.yaml" | head -1 | tr -d '\r'); do
+      [ -f "$R/${p%%=*}/aidlc.yaml" ] && sync_one "$R/${p%%=*}"
+    done
+  fi
+  say "Review with git diff .aidlc/ and commit. Agent configs and docs are untouched; re-run init to add new ones."
+}
+sync_one() {
+  WF_PLUGINS="core"
+  for k in ba qa dev pm ops; do
+    v=$(sed -n "s/^process_$k:[[:space:]]*//p" "$1/aidlc.yaml" | head -1 | tr -d '\r')
+    [ "$v" = off ] || WF_PLUGINS="$WF_PLUGINS $k"
+  done
+  rm -rf "$1/.aidlc/hooks" "$1/.aidlc/stacks" "$1/.aidlc/workflows" "$1/.aidlc/agents"
+  vendor_files "$1"
+}
+
+case "${1:-}" in
+  init)    shift; cmd_init "$@" ;;
+  index)   cmd_index ;;
+  doctor)  shift; cmd_doctor "$@" ;;
+  sync)    shift; cmd_sync "$@" ;;
+  selftest) shift; cmd_selftest "$@" ;;
+  policy)   shift; cmd_policy "$@" ;;
+  version|--version|-v) say "$VERSION" ;;
+  *) sed -n '2,31p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
+esac

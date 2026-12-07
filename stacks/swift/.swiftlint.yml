@@ -1,0 +1,19 @@
+# imark-aidlc baseline SwiftLint config
+excluded:
+  - Pods
+  - .build
+  - DerivedData
+opt_in_rules:
+  - empty_count
+  - force_unwrapping
+  - implicitly_unwrapped_optional
+  - first_where
+  - contains_over_first_not_nil
+line_length:
+  warning: 120
+  error: 160
+cyclomatic_complexity:
+  warning: 12
+  error: 20
+force_cast: error
+force_try: error

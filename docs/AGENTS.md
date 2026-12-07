@@ -1,0 +1,152 @@
+# AI coding agents — support matrix
+
+imark-aidlc does not depend on any one AI agent. The guardrails are one engine (POSIX `sh` in
+`.aidlc/hooks/`). Each agent reaches it through `aidlc-hook.sh <agent> <event>`, which:
+1. normalises the agent's hook payload,
+2. runs the guardrails enabled in `aidlc.yaml`,
+3. translates the decision back into what that agent understands.
+
+The design is in [ARCHITECTURE.md §2–3](ARCHITECTURE.md#2-supported-ai-coding-agents).
+
+Two rules hold for every agent:
+1. **Git and CI bind everyone.** pre-commit, commit-msg and the CI pipeline do not care which
+   agent, or which person, wrote the code. They are the floor.
+2. **An approval the agent can grant itself is no approval.** Wherever an agent cannot pause to
+   ask a human, `ask` becomes `deny`, with a message telling the person to run the action
+   themselves.
+
+---
+
+## 1. Summary
+
+| | Claude Code | Gemini CLI | OpenAI Codex | Cursor | GitHub Copilot |
+|---|---|---|---|---|---|
+| Hook config written by `init` | `.claude/settings.json` (or the org plugin) | `.gemini/settings.json` | `.codex/hooks.json` | `.cursor/hooks.json` | `.github/hooks/aidlc.json` |
+| Context file | `CLAUDE.md` with the rules (Claude-only project without an existing `AGENTS.md`), else `CLAUDE.md` → `@AGENTS.md` | `AGENTS.md` (via `context.fileName`) | `AGENTS.md` | `AGENTS.md` | `AGENTS.md` |
+| Workflows exposed as | plugin commands / `.claude/commands/` | `.gemini/commands/aidlc/*.toml` → `/aidlc:<name>` | "run the `<name>` workflow" (index in `AGENTS.md`) | `.cursor/commands/*.md` → `/<name>` | `.github/prompts/*.prompt.md` |
+| **prompt** guard (intent + context) | block + context | block + context | block + context | block only (no context injection) | **none** (cannot block) |
+| **pre-edit** (story gate, protected files) | ✔ | ✔ | ✔ every file in the `apply_patch` | ✔ via `preToolUse` `Write` | ✔ `edit`/`create` |
+| **pre-shell** (destructive guard) | ✔ allow/ask/deny | ✔ ask → deny | ✔ ask → deny | ✔ allow/ask/deny | ✔ ask (CLI) / ask → deny (cloud) |
+| **post-edit** (security after edit) | ✔ feedback to the model | ✔ replaces the tool result with the finding | ✔ feedback | runs, but no feedback channel (the stop gate re-checks) | ✔ additional context |
+| **stop** (doc gate, quality gate) | ✔ keeps working | ✔ retry with reason | ✔ continuation prompt | ✔ `followup_message` | ✔ `decision: block` |
+| Trust step | none | approve fingerprinted hooks | trust the project + `/hooks` | none | cloud: file must be on the default branch |
+| Org-wide config (`aidlc policy`) | managed settings | system `settings.json` | system `hooks.json` | enterprise `hooks.json` | user `~/.copilot/hooks/` (CLI only) |
+| Org-wide lock | machine `policy.yaml` (all agents) | same | same | same | same |
+| Windows | Git Bash (built in) | `sh` on `PATH` | `commandWindows` → `.ps1` shim | PowerShell runs `sh` → on `PATH` | `powershell` field → `.ps1` shim |
+
+## 2. Event mapping
+
+| Engine event | Guardrails run | Claude | Gemini | Codex | Cursor | Copilot |
+|---|---|---|---|---|---|---|
+| `prompt` | intent-guard, prompt-gate | `UserPromptSubmit` | `BeforeAgent` | `UserPromptSubmit` | `beforeSubmitPrompt` | not registered |
+| `pre-edit` | story-gate (per file; protected files) | `PreToolUse` `Edit\|Write\|MultiEdit\|NotebookEdit` | `BeforeTool` `write_file\|replace` | `PreToolUse` `^apply_patch$` | `preToolUse` `Write` | `preToolUse` `edit\|create` |
+| `pre-shell` | bash-guard | `PreToolUse` `Bash\|PowerShell` | `BeforeTool` `run_shell_command` | `PreToolUse` `^Bash$` | `beforeShellExecution` | `preToolUse` `bash\|powershell` |
+| `post-edit` | edit log, security-check | `PostToolUse` (edit tools) | `AfterTool` `write_file\|replace` | `PostToolUse` `^apply_patch$` | `afterFileEdit` | `postToolUse` `edit\|create` |
+| `stop` | doc-stop-gate, quality-gate | `Stop` | `AfterAgent` | `Stop` | `stop` | `agentStop` |
+
+## 3. Per agent
+
+### Claude Code
+This is the reference implementation. The guardrails were built and tested against its hook
+format, and every other agent's payload is normalised to it.
+- `.claude/settings.json` calls `sh .aidlc/hooks/aidlc-hook.sh claude <event>`; the reviewer
+  subagents (code, security, artifact) are generated into `.claude/agents/`.
+- Org-wide: `aidlc policy` writes managed settings with the org hooks and deny rules (reading
+  `.env` and keys, force push, `--no-verify`); the machine `policy.yaml` locks guardrails.
+
+### Gemini CLI
+- Payloads already use `tool_input.file_path` and `tool_input.command`, so only the event names
+  and the output differ. A deny becomes `{"decision":"deny","reason":…}`. Gemini has no `ask`,
+  so asks become denies.
+- On `AfterTool`, a `deny` replaces the tool result with the security finding, which is how
+  the model learns about it.
+- `AfterAgent` with `decision: deny` sends the reason back as a correction prompt. Its
+  `stop_hook_active` prevents loops.
+- Project hooks are fingerprinted: a changed command shows as an untrusted hook until approved.
+- Timeouts are in **milliseconds**.
+
+### OpenAI Codex
+- File edits arrive as `apply_patch`, with the patch text in `tool_input.command`. The
+  dispatcher extracts every `*** Add File:`, `*** Update File:`, `*** Delete File:` and
+  `*** Move to:` path and runs the story gate per file. The first deny wins.
+- `PreToolUse` supports `allow` and `deny` only. An `ask` is unsupported (the hook run fails
+  and the tool proceeds), so the dispatcher **never emits ask for Codex**; it denies instead.
+- No project-directory variable is exported. The generated commands resolve the repository
+  with `git rev-parse --show-toplevel`.
+- Project hooks load only in **trusted** projects, and must be trusted again after any change
+  (`/hooks`). Timeouts are in **seconds**.
+
+### Cursor
+- Cursor has no dedicated pre-edit event. `preToolUse` with matcher `Write` fires before agent
+  writes, and the dispatcher finds the path under any of `file_path`, `filePath`, `path`,
+  `target_file`. If it cannot find a path, the pre-edit check fails open, and the post-edit and
+  stop gates still run.
+- `beforeSubmitPrompt` can block (`continue: false`) but **cannot add context**, so the
+  prompt-gate reminder is not delivered in Cursor. The rules still reach the model through
+  `AGENTS.md`.
+- `afterFileEdit` has no output channel. Security findings after an edit are recorded, and the
+  stop gate (`followup_message`) makes the agent fix them before the turn ends.
+- Cursor also loads Claude Code hooks from `.claude/settings.json` when *third-party configs*
+  is on (the default). With Claude selected too, one action can trigger both, and the
+  dispatcher dedupes on the normalised payload.
+- On Windows, Cursor runs hook commands through PowerShell, so `sh` (Git for Windows) must be on
+  `PATH`.
+
+### GitHub Copilot (CLI and cloud agent)
+- Config is `.github/hooks/aidlc.json` (`"version": 1`). The **cloud agent reads it only from
+  the default branch**, and only the `bash` field (or `command`) runs there.
+- `toolArgs` can arrive as a JSON **string**; the dispatcher unescapes it before reading
+  `command` and the path.
+- `preToolUse` supports `allow`, `deny` and `ask`. The cloud agent and CLI autopilot mode turn
+  `ask` into `deny`. Exit code 2 and crashes deny; timeouts fail open.
+- `userPromptSubmitted` output from command hooks is dropped, so **the intent guard and the
+  prompt reminder cannot run in Copilot**. The destructive-command guard, story gate, security
+  checks, stop gate, pre-commit and CI still do.
+- The Copilot CLI also reads `.claude/settings.json` hooks, and dedupe handles the overlap.
+
+## 4. Tier-2 agents (no native hooks we adapt)
+
+Windsurf, Cline, Roo, Aider, JetBrains Junie, Amazon Q Developer and anything else that reads
+`AGENTS.md` get:
+- the project context, the non-negotiable rules and the workflow index from `AGENTS.md`
+- the role workflows in `.aidlc/workflows/<name>.md`; ask the agent to "run the write-story
+  workflow"
+- **enforcement at pre-commit and CI only**
+
+That is a real gap. Nothing stops such an agent writing code without a story; it is only caught
+at commit (code and security standards) and at the PR (trace check, review). Teams that need
+the process gates in-agent should use a tier-1 agent. If an agent you rely on gains hooks, add
+it (§5).
+
+## 5. Adding a new agent
+
+Allow about half a day, and no changes to any guardrail:
+1. **Adapter**: add a case to `.aidlc/hooks/aidlc-hook.sh` (source:
+   `engine/aidlc-hook.sh`), and a translation file `agents/<agent>/adapter.sh` defining `aidlc_answer`:
+   - **input**: map the agent's event names to `prompt | pre-edit | pre-shell | post-edit | stop`,
+     and its payload keys to `session_id`, `cwd`, `prompt`, `tool_input.file_path`,
+     `tool_input.command` and `stop_hook_active`
+   - **output**: translate `deny` / `ask` / `context` / `block` / `systemMessage` into the
+     agent's response format. If it has no `ask`, emit `deny`.
+2. **Generator**: add a function in `bin/aidlc` that writes the agent's hook config (merging
+   into an existing file, or writing `.aidlc-proposed`), plus its workflow wrappers if it has
+   project-level commands. Add the agent to the wizard's agent question and to `doctor`.
+3. **Tests**: add cases to `tests/run-adapters.sh` covering one real payload per event, taken
+   from the agent's documentation:
+   - a deny for a protected file
+   - a deny for `rm -rf`
+   - an allow for an ordinary edit
+   - a stop block
+4. **Docs**: add a row to the tables above, and its setup notes to [ADOPTION.md §4](ADOPTION.md#4-per-agent-setup-notes).
+
+## 6. Sources
+
+Hook contracts were taken from each vendor's documentation (checked 2026-12):
+- Claude Code hooks: https://docs.claude.com/en/docs/claude-code/hooks
+- Gemini CLI hooks reference: https://geminicli.com/docs/hooks/reference/
+- OpenAI Codex hooks: https://developers.openai.com/codex/hooks
+- Cursor hooks: https://docs.grok.com/build/agents-window/hooks (redirected from cursor.com/docs/agent/hooks)
+- GitHub Copilot hooks reference: https://docs.github.com/en/copilot/reference/hooks-reference
+
+Vendors change these formats. When an agent updates, re-check its page and run
+`sh tests/run-all.sh`. The dispatcher tests pin the payload shapes we rely on.

@@ -1,0 +1,61 @@
+#!/bin/sh
+# iMark AIDLC commit-msg — the git standard for commit messages (docs/standards/GIT-STANDARD.md).
+# Installed by `aidlc init`. Activate once per clone:  git config core.hooksPath .githooks
+#
+#   <type>(<optional scope>): <subject>          subject <= 72 characters
+#
+#   <body: what changed and why>
+#
+#   Refs: <work-item id>                         or the id anywhere in the subject
+#
+# Types: feat fix refactor perf test docs build ci chore revert style.
+# A work-item id (aidlc.yaml id_regex) is required, except for chore/docs/ci/build/style and for
+# merge, revert, fixup! and squash! commits - those trace through the PR instead.
+
+MSG_FILE="$1"
+[ -f "$MSG_FILE" ] || exit 0
+
+# First non-comment line is the subject.
+SUBJECT=$(grep -v '^#' "$MSG_FILE" | sed '/^[[:space:]]*$/d' | head -1 | tr -d '\r')
+[ -n "$SUBJECT" ] || exit 0   # empty message: git aborts the commit itself
+
+case "$SUBJECT" in
+  "Merge "*|"Revert "*|"fixup! "*|"squash! "*|"amend! "*) exit 0 ;;
+esac
+
+ID_REGEX='[A-Za-z]+-[0-9]+(-[0-9]+)*|[0-9]{3,}'
+if [ -f .aidlc/hooks/aidlc-config.sh ]; then
+  # shellcheck disable=SC1091
+  . .aidlc/hooks/aidlc-config.sh 2>/dev/null && aidlc_load . 2>/dev/null && [ -n "${AIDLC_ID_REGEX:-}" ] && ID_REGEX="$AIDLC_ID_REGEX"
+fi
+
+fail() {
+  cat >&2 <<EOF
+[commit-msg] $1
+
+  Your subject:  $SUBJECT
+
+  Expected:      <type>(<scope>): <subject>
+  Types:         feat fix refactor perf test docs build ci chore revert style
+  Example:       feat(payments): PAY-12 refund a captured payment
+                 fix: BUG-0007 stop the Safari login redirect loop
+
+  The work-item id may also go in a trailer line:  Refs: PAY-12
+  See docs/standards/GIT-STANDARD.md
+EOF
+  exit 1
+}
+
+TYPES='feat|fix|refactor|perf|test|docs|build|ci|chore|revert|style'
+printf '%s' "$SUBJECT" | grep -q -E "^($TYPES)(\([a-zA-Z0-9._/-]+\))?!?: [^[:space:]]" \
+  || fail "The subject is not in Conventional Commits form."
+
+LEN=$(printf '%s' "$SUBJECT" | wc -c | tr -d ' ')
+[ "$LEN" -le 72 ] || fail "The subject is $LEN characters; the limit is 72. Move the detail into the body."
+
+TYPE=$(printf '%s' "$SUBJECT" | sed -E 's/^([a-z]+).*/\1/')
+case "$TYPE" in chore|docs|ci|build|style) exit 0 ;; esac
+
+BODY=$(grep -v '^#' "$MSG_FILE" | tr -d '\r')
+if printf '%s\n' "$BODY" | grep -q -E "(^|[^A-Za-z0-9])($ID_REGEX)([^A-Za-z0-9]|$)"; then exit 0; fi
+fail "A '$TYPE' commit must name its work item (pattern: $ID_REGEX) - in the subject or as 'Refs: <id>'."

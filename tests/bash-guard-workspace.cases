@@ -1,0 +1,9 @@
+# Run with <projdir> = a planning workspace that contains nested, git-ignored service repos
+# (backend/ and frontend/ inside DataPlane). ls-files in the parent sees nothing there, so the
+# guard must notice the nested .git itself.
+deny|rm -rf backend
+deny|rm -rf frontend/
+deny|Remove-Item -Recurse -Force backend
+deny|rm -rf aaid_artifacts
+allow|rm -rf aaid_artifacts/exports/tmp-nonexistent
+allow|ls -la

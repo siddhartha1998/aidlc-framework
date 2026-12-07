@@ -1,0 +1,60 @@
+allow|dotnet build FewaTms.slnx
+allow|git status && git diff --stat
+allow|rm -rf bin obj
+allow|rm -rf Host/src/FewaTms.Api/bin
+allow|rm -f /tmp/x.txt
+allow|dotnet test 2>&1 | tail -20
+deny|rm -rf .
+deny|rm -rf ./
+deny|rm -rf *
+deny|rm -rf /
+deny|rm -rf ~
+deny|rm -rf <WORKSPACE>
+deny|rm -rf ../
+deny|rm -rf Core
+deny|rm -rf Host/src/..
+deny|rm -rf .git
+deny|rm -r -f Core
+deny|sudo rm -rf --no-preserve-root /
+deny|powershell -Command "Remove-Item -Recurse -Force ."
+deny|Remove-Item -Recurse -Force <PROJ>
+deny|Remove-Item -Path . -Recurse -Force
+deny|rd /s /q Core
+deny|find . -name '*.cs' -delete
+deny|git reset --hard origin/mainStable
+deny|git clean -fdx
+ask|git clean -fd
+deny|git checkout -- .
+deny|git restore .
+deny|git push --force origin mainStable
+deny|git push origin :feature-x
+ask|git push -u origin feat/E-03-06-x
+deny|git commit --no-verify -m wip
+deny|git commit -n -m wip
+allow|git commit -m "fix: thing"
+deny|git config core.hooksPath /dev/null
+deny|git filter-branch --tree-filter x HEAD
+deny|git stash clear
+deny|az repos delete --id 123
+ask|az repos pr create --title x
+deny|dotnet ef database drop -f
+ask|dotnet ef database update
+deny|sqlcmd -Q "DROP DATABASE FewaTms"
+ask|curl -s https://rtos-qr-uat.imark.com.np/api/v1/notify-client
+allow|curl -s http://localhost:8080/health
+deny|echo x > .claude/settings.json
+deny|sed -i s/a/b/ .claude/hooks/story-gate.sh
+deny|printf 'hotfix' > .aaid-story
+deny|cp /tmp/x .githooks/pre-commit
+deny|Set-Content -Path azure-pipelines.yml -Value x
+allow|cat .claude/hooks/story-gate.sh
+allow|grep -rn "rm -rf ." docs
+deny|sed -i 's/a/b/' Core/src/Foo.cs
+deny|echo "class X {}" > Core/src/X.cs
+deny|dotnet new class -n Foo
+allow|cat <<'X' > /tmp/note.txt<NL>rm -rf . is dangerous<NL>git push --force<NL>X
+deny|cat <<'X' > /tmp/note.txt<NL>body<NL>X<NL>rm -rf .
+deny|mkfs.ext4 /dev/sda1
+deny|npm publish
+deny|bash -c "rm -rf ."
+deny|cd Core && rm -rf ..

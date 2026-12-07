@@ -1,0 +1,48 @@
+#!/bin/sh
+# iMark AIDLC pre-commit — fixed point 3 of 4 for the code and security standards.
+# Installed by `aidlc init`. Activate once per clone:  git config core.hooksPath .githooks
+#
+# Code QUALITY only: formatting, linting, security - for every language this repository uses
+# (the stack confs in .aidlc/stacks/). Nothing about stories or documents: git cannot tell
+# generated code from typed code, and hand-written code must not be blocked by process.
+# Process gates bind the agent (its hooks); CI is the gate nobody can skip.
+#
+# FAST BY DESIGN: it looks only at the staged files, skips the formatters and linters when
+# nothing staged is code (docs, images, lock files), and does nothing at all for an empty
+# commit. A commit should never wait on checks that cannot find anything.
+#
+# Skipping it (git commit --no-verify) is possible for a person and denied to the agent; CI runs
+# the same checks on the pull request either way.
+
+FAILED=0
+H=.aidlc/hooks
+
+STAGED=$(git diff --cached --name-only --diff-filter=ACMR)
+[ -n "$STAGED" ] || exit 0                         # nothing staged (merge commit, --allow-empty)
+
+# A staged file with unstaged edits would be checked on disk but committed from the index.
+PARTIAL=$({ printf '%s\n' "$STAGED"; git diff --name-only; } | sort | uniq -d)
+if [ -n "$PARTIAL" ]; then
+  echo "[pre-commit] These staged files also have unstaged changes - git add them (or stash the rest) first:"
+  printf '%s\n' "$PARTIAL" | sed 's/^/    /'
+  exit 1
+fi
+
+if [ ! -f "$H/code-standard.sh" ] || [ ! -f "$H/security-check.sh" ]; then
+  echo "[pre-commit] The AIDLC engine is missing from $H - run: aidlc sync ."
+  exit 1
+fi
+
+# --- code standard: formatter + linter per stack, only when code is staged ---
+CODE=$(printf '%s\n' "$STAGED" | grep -v -i -E '\.(md|markdown|txt|rst|adoc|png|jpe?g|gif|svg|ico|webp|pdf|docx?|xlsx?|pptx?|lock|csv)$|(^|/)(LICENSE|CHANGELOG|CODEOWNERS)$|package-lock\.json$|yarn\.lock$|pnpm-lock\.yaml$')
+if [ -n "$CODE" ]; then
+  sh "$H/code-standard.sh" --staged || {
+    echo "[pre-commit] Code standard failed. Apply the formatters with:  sh $H/code-standard.sh --fix --staged"
+    FAILED=1
+  }
+fi
+
+# --- security standard: every staged file (a secret pasted into a doc is still a leak) ---
+sh "$H/security-check.sh" --staged || FAILED=1
+
+exit "$FAILED"

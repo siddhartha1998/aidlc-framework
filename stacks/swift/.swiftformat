@@ -1,0 +1,7 @@
+# imark-aidlc baseline SwiftFormat config
+--swiftversion 5.9
+--indent 4
+--maxwidth 120
+--wraparguments before-first
+--self remove
+--exclude Pods,.build,DerivedData

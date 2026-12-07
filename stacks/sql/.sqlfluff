@@ -1,0 +1,9 @@
+# imark-aidlc baseline SQLFluff config. Set the dialect your database uses:
+# ansi, tsql, postgres, mysql, oracle, snowflake, bigquery, sqlite ...
+[sqlfluff]
+dialect = ansi
+max_line_length = 120
+exclude_rules = LT05
+
+[sqlfluff:rules:capitalisation.keywords]
+capitalisation_policy = upper
