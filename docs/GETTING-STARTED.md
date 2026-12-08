@@ -42,13 +42,13 @@ parts your project chooses (your AI agent, your stack, your processes, your CI) 
 
 ```sh
 # macOS / Linux / Git Bash on Windows  ->  installs into ~/.aidlc
-git clone --depth 1 --branch v0.3.0 --sparse https://dev.azure.com/imarkdevops/aidlc-framework/_git/aidlc-framework ~/.aidlc \
+git clone --depth 1 --branch v0.3.0 --sparse https://github.com/siddhartha1998/aidlc-framework.git ~/.aidlc \
   && git -C ~/.aidlc sparse-checkout set bin engine context stacks/common
 ```
 
 ```powershell
 # Windows PowerShell  ->  installs into %USERPROFILE%\.aidlc
-git clone --depth 1 --branch v0.3.0 --sparse https://dev.azure.com/imarkdevops/aidlc-framework/_git/aidlc-framework $HOME\.aidlc
+git clone --depth 1 --branch v0.3.0 --sparse https://github.com/siddhartha1998/aidlc-framework.git $HOME\.aidlc
 git -C $HOME\.aidlc sparse-checkout set bin engine context stacks/common
 ```
 

@@ -8,7 +8,7 @@
 #
 # Settings: $env:AIDLC_REPO, $env:AIDLC_REF (default v0.3.0), $env:AIDLC_HOME (default ~\.aidlc)
 $ErrorActionPreference = 'Stop'
-$repo = if ($env:AIDLC_REPO) { $env:AIDLC_REPO } else { 'https://dev.azure.com/imarkdevops/aidlc-framework/_git/aidlc-framework' }
+$repo = if ($env:AIDLC_REPO) { $env:AIDLC_REPO } else { 'https://github.com/siddhartha1998/aidlc-framework.git' }
 $ref  = if ($env:AIDLC_REF)  { $env:AIDLC_REF }  else { 'v0.3.0' }
 $dir  = if ($env:AIDLC_HOME) { $env:AIDLC_HOME } else { Join-Path $HOME '.aidlc' }
 

@@ -15,7 +15,7 @@
 # Uses your normal git login (Git Credential Manager), so no token handling here.
 
 set -u
-REPO=${AIDLC_REPO:-https://dev.azure.com/imarkdevops/aidlc-framework/_git/aidlc-framework}
+REPO=${AIDLC_REPO:-https://github.com/siddhartha1998/aidlc-framework.git}
 REF=${AIDLC_REF:-v0.3.0}
 DIR=${AIDLC_HOME:-$HOME/.aidlc}
 BASE="bin engine context stacks/common"

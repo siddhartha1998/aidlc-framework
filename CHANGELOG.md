@@ -71,7 +71,7 @@ bumps its pinned version deliberately with `aidlc sync`.
 - A repo that already has an `AGENTS.md` keeps using it, even when Claude is the only agent:
   the AIDLC section is appended there and `CLAUDE.md` imports it.
 - `aidlc index` regenerates `stacks/index.txt` (detection without downloading every stack).
-- Default repository: `https://dev.azure.com/imarkdevops/aidlc-framework/_git/aidlc-framework`.
+- Default repository: `https://github.com/siddhartha1998/aidlc-framework.git`.
 - **Planning, end to end:**
   - `import-sources`: the BA's typed brief and attachments become numbered sources (`SRC-n`)
     through `extract-text.sh`. It handles Word, Excel, PowerPoint, PDF, HTML, e-mail and meeting
