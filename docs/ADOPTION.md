@@ -21,7 +21,7 @@ goes through the flow. Code that already exists does not get back-filled.
 Clone this framework somewhere every developer can reach, pinned to a release tag:
 
 ```sh
-git clone --depth 1 --branch v0.3.0 --sparse https://github.com/siddhartha1998/aidlc-framework.git ~/.aidlc && git -C ~/.aidlc sparse-checkout set bin engine context stacks/common
+git clone --depth 1 --branch v0.4.0 --sparse https://github.com/siddhartha1998/aidlc-framework.git ~/.aidlc && git -C ~/.aidlc sparse-checkout set bin engine context stacks/common
 ```
 
 ## 2. New project (greenfield)
@@ -67,13 +67,13 @@ accepts the recommendation. Nothing is written until you confirm the summary at 
 
 | Step | Asks | A "yes" generates | Recorded as |
 |---|---|---|---|
-| **1. Project** | name; structure (single / combined); for single: stacks, frameworks, backend/frontend role; for combined: layout (monorepo / workspace), the parts (`backend=backend frontend=frontend`), stacks and frameworks per part, `git init` for parts without a repo; work-item ids; Azure DevOps org/project; default branch | `aidlc.yaml` (root and per part), the vendored engine `.aidlc/`, `AGENTS.md` (+ nested per part) | `structure`, `layout`, `parts`, `part_role`, `stacks`, `frameworks`, `id_regex`, `ado_*`, `default_branch` |
-| **2. AI agents** | which agents (claude gemini codex cursor copilot); **org-wide policy files for these agents?** (locks, framework path on machines) | each agent's hook config and workflow commands (`.claude/`, `.gemini/`, `.codex/`, `.cursor/`, `.github/hooks` + `.github/prompts`), `CLAUDE.md`; with org-wide: `aidlc-org-policy/` (§4a) | `agents` |
+| **1. Project** | name; structure (single / combined); for single: stacks, frameworks, backend/frontend role; for combined: layout (monorepo / workspace), the parts (`backend=backend frontend=frontend`), stacks and frameworks per part, `git init` for parts without a repo; work-item ids; **tracker** (azure / github / gitlab, detected from the remote) and, for Azure, org/project (from the remote); default branch | `aidlc.yaml` (root and per part), the vendored engine `.aidlc/`, `AGENTS.md` (+ nested per part) | `structure`, `layout`, `parts`, `part_role`, `stacks`, `frameworks`, `id_regex`, `tracker`, `ado_*`, `gitlab_url`, `default_branch` |
+| **2. AI agents** | which agents (claude gemini codex cursor copilot); **org-wide policy files for these agents?** (locks, framework path on machines); **how agents reach the tracker**: `cli` (az / gh / glab), `mcp`, `both` | each agent's hook config and workflow commands (`.claude/`, `.gemini/`, `.codex/`, `.cursor/`, `.github/hooks` + `.github/prompts`), `CLAUDE.md`; with `mcp`/`both`: the tracker MCP server in `.mcp.json`, `.cursor/mcp.json`, `.gemini/settings.json`, `.codex/config.toml`; with org-wide: `aidlc-org-policy/` (§4a) | `agents`, `connect` |
 | **3. BA process** | set it up?; P1 minimum acceptance criteria | BRD, PRD, story, review, research templates; planning, sources and work folders; BA workflows (import-sources, write-brd, write-prd, write-story, refine-backlog, requirements-from-code) | `process_ba`, `p1_min_acs` |
 | **4. QA process** | set it up?; trace check off / warn / enforce; end-to-end test command | test-plan and bug templates; QA workflows (test-plan, automate-tests, trace-check, raise-bug, qa-signoff); the trace check in CI | `process_qa`, `trace_mode`, `e2e_cmd` |
-| **5. Dev process** | set it up?; build and test command per part; a document per feature?; then **PM** process?; **Release/Ops** process? | ADR, feature-doc, threat-model templates; dev workflows and the code/security reviewer agents; PM workflows + sprint template; Ops workflows + release and incident templates | `process_dev`, `build_cmd`, `test_cmd`, `feature_source_pattern`, `process_pm`, `process_ops` |
-| **6. Guardrails** | each one, separately: destructive-command guard; intent guard; no criteria → no AI code; rules restated per prompt; feature doc before the turn ends (only with feature docs); security check after each edit; code + security standard at turn end; gate mode (observe / warn / enforce) | the hook entries that run them (already in each agent's config; a guardrail switched off is skipped by the dispatcher) | `guard_*`, `gate_mode` |
-| **7. Standards** | git standard?; code standard?; security standard?; pre-commit hook?; CI provider | `docs/standards/GIT-STANDARD.md` + commit-msg hook + PR template; `CODE-STANDARD.md` with a section **per stack and per part** + `.editorconfig` + each stack's linter/formatter configs; `SECURITY-STANDARD.md` + `.aidlc/security-rules.txt`; `.githooks/pre-commit` running only the adopted standards; the CI pipeline | `standard_git`, `standard_code`, `standard_security`, `hook_pre_commit`, `hook_commit_msg`, `ci_provider` |
+| **5. Dev process** | set it up?; **coverage gate** off / warn / enforce and its floor; build, test and test-with-coverage command per part; a document per feature?; then **Architect** process?; **PM** process?; **Release/Ops** process? | feature-doc template; dev workflows (incl. `fix-build`) and the code/security reviewer agents; Architect workflows (write-design, review-design, tech-stack-decision, write-adr, threat-model) + the architecture reviewer + design, ADR and threat-model templates; PM workflows + sprint template; Ops workflows + release and incident templates | `process_dev`, `coverage_mode`, `coverage_min`, `build_cmd`, `test_cmd`, `coverage_cmd`, `feature_source_pattern`, `process_arch`, `process_pm`, `process_ops` |
+| **6. Guardrails** | each one, separately: destructive-command guard; intent guard; no criteria → no AI code; **ready gate** (code only for a story reviewed READY); rules restated per prompt; feature doc before the turn ends (only with feature docs); security check after each edit; code + security standard at turn end; gate mode (observe / warn / enforce) | the hook entries that run them (already in each agent's config; a guardrail switched off is skipped by the dispatcher) | `guard_*`, `ready_gate`, `gate_mode` |
+| **7. Standards** | git standard?; code standard?; security standard?; pre-commit hook?; CI provider; with CI: **design check** and **AI code review** (off / warn / enforce) and the reviewer CLI | `docs/standards/GIT-STANDARD.md` + commit-msg hook + PR template; `CODE-STANDARD.md` with a section **per stack and per part** + `.editorconfig` + each stack's linter/formatter configs; `SECURITY-STANDARD.md` + `.aidlc/security-rules.txt`; `.githooks/pre-commit` running only the adopted standards; the CI pipeline with the design, coverage and AI-review steps | `standard_git`, `standard_code`, `standard_security`, `hook_pre_commit`, `hook_commit_msg`, `ci_provider`, `design_mode`, `ai_review`, `ai_review_agent` |
 
 `guard_protected` is not asked: the agent may never edit its own guardrails (`.aidlc/`, hook
 configs, CI files, `aidlc.yaml`) whenever any other guardrail is on.
@@ -145,6 +145,12 @@ Week one, for the tech lead:
 | 1 | `observe` | process gates write `would-deny` / `would-block-stop` lines to `.git/aidlc-audit.log` and block nothing | at the retro, read the log on two or three machines |
 | 2 | `warn` | process gates ask the developer to approve, with the reason | count how often people approve past them, and why |
 | 3+ | `enforce` | process gates refuse | keep the exemption path (§5) for genuine hotfixes |
+
+The CI add-ons roll out the same way, each on its own key: `design_mode`, `coverage_mode` and
+`ai_review` start at `warn` in an existing project. Raise each to `enforce` once its warnings
+are rare. For the AI review, first add the team's API key as a secret CI variable
+(`ANTHROPIC_API_KEY`, `OPENAI_API_KEY` or `GEMINI_API_KEY`). `aidlc metrics` turns the audit log
+and git history into numbers for the retro.
 
 The audit log looks like this (tab-separated: time, mode, event):
 

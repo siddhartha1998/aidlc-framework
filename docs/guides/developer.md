@@ -143,6 +143,11 @@ git commit -m "feat(12345): refund restores the balance on the original card"
 | `this branch names no work item` | branch name | `start-work`, or put the ID on line 1 of `.aaid-story` |
 | `no description for <ID>` | nobody wrote it | write it, or let the agent draft it with you and read it |
 | `has no acceptance criteria` | template copied, not written | replace the `<state>` placeholders with real criteria |
+| `Blocked by the ready gate` | `ready_gate: on` and the story is not reviewed READY | run `review-artifact` on the story; fix its BLOCKER / MAJOR findings |
+| CI: `design-check: … no ADR or threat model` | the PR touches `high_risk_paths` | ask the architect; name the ADR in the story or a commit (`ADR-0007`), or add the threat model |
+| CI: `coverage … below the floor` | new code without tests | add tests for the uncovered lines (the report lists them); never lower `coverage_min` in the PR |
+| CI: `ai-review: … BLOCKER` | the AI reviewer found a blocker | fix it, or a reviewer writes in the PR why the finding is wrong |
+| any other red pipeline | build, test, environment | run `fix-build`: it reads the failed run's logs and classifies the failure |
 | `this is an EPIC branch` | branched from an epic | break it down and start a child |
 | `bug <ID> has no symptom described` | `bug.md` section 2 empty | QA writes what happens, where, and how to reproduce it |
 | `its document is older than the code` | stop gate | review, fix, then `document-change` |

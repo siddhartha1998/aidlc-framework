@@ -8,7 +8,11 @@
 #                      [--ids ado|jira|dataplane] [--ci azure|github|gitlab|none] [--mode new|existing]
 #                      [--no-test | --no]   skip the self-test that runs after init
 #                      [--org-policy]       also generate org-wide policy files (aidlc-org-policy/)
+#                      [--tracker azure|github|gitlab|none] [--connect cli|mcp|both|none]
+#   aidlc connect [dir] [--check]  sign THIS person in to git + the tracker (az/gh/glab, MCP)
 #   aidlc doctor <dir>
+#   aidlc metrics [dir] [--days 30] [--out file.md]  delivery + guardrail metrics from git, the
+#                       audit log, the stories and (signed in) the tracker
 #   aidlc selftest <dir>        prove every agent's guardrails answer (also runs at the end of init)
 #   aidlc sync   <dir>          refresh the vendored engine (.aidlc/) to this framework version
 #   aidlc policy <outdir>       org-wide (machine-level) lock + hook files per agent, for Platform to deploy
@@ -17,7 +21,7 @@
 #
 # init is a wizard in seven steps, in SDLC order:
 #   1 project (structure, parts, stacks)   2 AI agents   3 BA process   4 QA process
-#   5 Dev process (+ PM, Release/Ops)      6 guardrails  7 git / code / security standards
+#   5 Dev process (+ Architect, PM, Ops)  6 guardrails  7 git / code / security standards + CI checks
 # Every "yes" generates DEFAULT files the team then edits to fit the project. Enter accepts the
 # recommendation; --yes takes every recommendation. Nothing is written until the summary is
 # confirmed. An existing file is never overwritten: where init cannot merge it writes
@@ -85,17 +89,20 @@ render_new() {  # render_new <template> <dst> : render placeholders into a new f
 }
 sha() { tr -d '\r' < "$1" | { sha256sum 2>/dev/null || shasum -a 256; } | cut -c1-16; }   # CR-stripped: CI hashes the same way on CRLF checkouts
 json_tool() { for t in python3 python node; do command -v "$t" >/dev/null 2>&1 && "$t" --version >/dev/null 2>&1 && { echo "$t"; return; }; done; echo ""; }
-json_merge() {  # json_merge <file> <json-fragment> : deep-merge a fragment into an existing JSON file
+json_merge() {  # json_merge <file> <json-fragment> : deep-merge a fragment into an existing JSON file.
+  # Objects merge key by key; lists keep every existing entry and gain the fragment's missing ones
+  # (a team's own hooks and permission rules survive, and a re-run adds only what is new).
   T=$(json_tool)
   if [ -z "$T" ] || [ "$DRY" = yes ]; then return 1; fi
   if [ "$T" = node ]; then
-    node -e 'const fs=require("fs"),[f,frag]=process.argv.slice(1);const m=(a,b)=>{for(const k of Object.keys(b)){if(b[k]&&typeof b[k]==="object"&&!Array.isArray(b[k])&&a[k]&&typeof a[k]==="object"&&!Array.isArray(a[k]))m(a[k],b[k]);else a[k]=b[k];}return a};const j=JSON.parse(fs.readFileSync(f,"utf8"));fs.writeFileSync(f,JSON.stringify(m(j,JSON.parse(frag)),null,2)+"\n")' "$1" "$2"
+    node -e 'const fs=require("fs"),[f,frag]=process.argv.slice(1);const o=x=>x&&typeof x==="object"&&!Array.isArray(x);const m=(a,b)=>{for(const k of Object.keys(b)){if(o(b[k])&&o(a[k]))m(a[k],b[k]);else if(Array.isArray(b[k])&&Array.isArray(a[k])){for(const v of b[k])if(!a[k].some(x=>JSON.stringify(x)===JSON.stringify(v)))a[k].push(v);}else a[k]=b[k];}return a};const j=JSON.parse(fs.readFileSync(f,"utf8"));fs.writeFileSync(f,JSON.stringify(m(j,JSON.parse(frag)),null,2)+"\n")' "$1" "$2"
   else
     "$T" -c 'import json,sys
 f,frag=sys.argv[1],sys.argv[2]
 def m(a,b):
     for k,v in b.items():
         if isinstance(v,dict) and isinstance(a.get(k),dict): m(a[k],v)
+        elif isinstance(v,list) and isinstance(a.get(k),list): a[k].extend(x for x in v if x not in a[k])
         else: a[k]=v
     return a
 j=json.load(open(f,encoding="utf-8")); m(j,json.loads(frag))
@@ -104,7 +111,10 @@ open(f,"w",encoding="utf-8").write(json.dumps(j,indent=2)+"\n")' "$1" "$2"
 }
 settings_json() {  # settings_json <path> <fragment> : new file, merge into existing, or propose
   if [ ! -e "$1" ]; then write_new "$1" "$2"; return; fi
-  if grep -q 'aidlc-hook' "$1" 2>/dev/null; then ok "$1 already runs the AIDLC hooks"; return; fi
+  if grep -q 'aidlc-hook' "$1" 2>/dev/null; then
+    grep -q 'pre-mcp' "$1" 2>/dev/null && { ok "$1 already runs the AIDLC hooks"; return; }
+    json_merge "$1" "$2" && { add "$1: AIDLC hooks updated (MCP tool check added; everything else kept)"; return; }
+  fi
   if json_merge "$1" "$2"; then add "$1: AIDLC hooks merged (everything else kept)"
   else write_new "$1.aidlc-proposed" "$2" >/dev/null; warn "merge $1.aidlc-proposed into $1 by hand (no python/node found)"; fi
 }
@@ -113,7 +123,7 @@ settings_json() {  # settings_json <path> <fragment> : new file, merge into exis
 render() {
   awk -v PROJECT="$P_PROJECT" -v DATE="$(date +%Y-%m-%d)" -v VERSION="$VERSION" -v STACKS="$P_STACKS" \
       -v AGENTS="$P_AGENTS" -v DEFAULT_BRANCH="$P_BRANCH" -v ID_EXAMPLE="$P_ID_EXAMPLE" \
-      -v BRANCH_EXAMPLE="$P_BRANCH_EXAMPLE" -v BUILD_CMD="$P_BUILD" -v TEST_CMD="$P_TEST" \
+      -v BRANCH_EXAMPLE="$P_BRANCH_EXAMPLE" -v BUILD_CMD="$P_BUILD" -v TEST_CMD="$P_TEST" -v CI_TEST_CMD="${P_CI_TEST:-$P_TEST}" \
       -v SECTIONS="$P_SECTIONS_FILE" -v WFINDEX="$P_WF_INDEX_FILE" -v GUARDS="$P_GUARDS_FILE" '
     function slurp(f,   l, s) { s = ""; while ((getline l < f) > 0) s = s l "\n"; close(f); return s }
     # Literal replacement: gsub() would read "&" in a value (build commands: "a && b") as
@@ -131,7 +141,7 @@ render() {
       s = lit(s, "{{PROJECT}}", PROJECT);   s = lit(s, "{{DATE}}", DATE);     s = lit(s, "{{VERSION}}", VERSION)
       s = lit(s, "{{STACKS}}", STACKS);     s = lit(s, "{{AGENTS}}", AGENTS); s = lit(s, "{{DEFAULT_BRANCH}}", DEFAULT_BRANCH)
       s = lit(s, "{{ID_EXAMPLE}}", ID_EXAMPLE); s = lit(s, "{{BRANCH_EXAMPLE}}", BRANCH_EXAMPLE)
-      s = lit(s, "{{BUILD_CMD}}", BUILD_CMD);   s = lit(s, "{{TEST_CMD}}", TEST_CMD)
+      s = lit(s, "{{BUILD_CMD}}", BUILD_CMD);   s = lit(s, "{{TEST_CMD}}", TEST_CMD); s = lit(s, "{{CI_TEST_CMD}}", CI_TEST_CMD)
       if (index(s, "{{GUARDS_TABLE}}")) { s = lit(s, "{{GUARDS_TABLE}}", ""); printf "%s", slurp(GUARDS) }
       print s
     }' "$1"
@@ -303,6 +313,7 @@ plugins_for() {  # plugins_for <scope: all|planning|service>
   [ "$PROC_BA" = on ]  && [ "$1" != service ]  && p="$p ba"
   [ "$PROC_QA" = on ]  && p="$p qa"
   [ "$PROC_DEV" = on ] && [ "$1" != planning ] && p="$p dev"
+  [ "${PROC_ARCH:-off}" = on ] && p="$p arch"
   [ "$PROC_PM" = on ]  && [ "$1" != service ]  && p="$p pm"
   [ "$PROC_OPS" = on ] && p="$p ops"
   printf '%s' "$p"
@@ -312,7 +323,8 @@ templates_for() {
   { [ "$PROC_BA" = on ] || [ "$PROC_DEV" = on ]; } && t="$t story-template bug-template research-template"
   [ "$PROC_BA" = on ]  && t="$t brd-template prd-template"
   [ "$PROC_QA" = on ]  && t="$t test-plan-template bug-template"
-  [ "$PROC_DEV" = on ] && t="$t adr-template feature-doc-template threat-model-template"
+  [ "$PROC_DEV" = on ] && t="$t feature-doc-template"
+  [ "${PROC_ARCH:-off}" = on ] && t="$t adr-template threat-model-template design-template"
   [ "$PROC_PM" = on ]  && t="$t sprint-template"
   [ "$PROC_OPS" = on ] && t="$t release-template incident-template"
   printf '%s\n' $t | awk '!s[$0]++' | tr '\n' ' '
@@ -321,6 +333,7 @@ templates_for() {
 # ======================================================================== init
 cmd_init() {
   R=""; A_STACK=""; A_STRUCT=""; A_ROLE=""; A_LAYOUT=""; A_PARTS=""; A_IDS=""; A_MODE=""; A_AGENTS=""; A_CI=""
+  A_TRACKER=""; A_CONNECT=""
   while [ $# -gt 0 ]; do
     case "$1" in
       --stack)     A_STACK=$(printf '%s' "$2" | tr ',' ' '); shift 2 ;;
@@ -332,6 +345,8 @@ cmd_init() {
       --yes|-y)    YES=yes; shift ;;          --dry-run) DRY=yes; shift ;;
       --no-test|--no) NOTEST=yes; shift ;;
       --org-policy) A_ORG=yes; shift ;;
+      --tracker)   A_TRACKER="$2"; shift 2 ;;
+      --connect)   A_CONNECT="$2"; shift 2 ;;
       -*) die "unknown option $1" ;;
       *) R="$1"; shift ;;
     esac
@@ -339,7 +354,7 @@ cmd_init() {
   [ -n "$R" ] || die "usage: aidlc init <dir> [options]"
   [ -d "$R" ] || die "$R is not a directory"
   R=$(cd "$R" && pwd)
-  [ "$YES" = no ] && { : < /dev/tty; } 2>/dev/null && TTY=/dev/tty
+  [ "$YES" = no ] && (: < /dev/tty) 2>/dev/null && TTY=/dev/tty
   if [ "$YES" = no ] && [ -z "$TTY" ]; then
     say "aidlc: no interactive terminal, so the wizard cannot ask its questions - using the recommended"
     say "       answers (same as --yes). For the interactive wizard, run it from Git Bash or a terminal."
@@ -369,9 +384,10 @@ cmd_init() {
     fi
     say "Recommended setup"
     say "  agents      ${A_AGENTS:-$(detect_agents "$R")}"
-    say "  processes   BA, QA, Dev, PM, Release/Ops (templates + workflows)"
+    say "  processes   BA, QA, Dev, Architect, PM, Release/Ops (templates + workflows)"
     say "  guardrails  all on; process gates $([ "$MODE" = existing ] && echo "observe (log only - existing project)" || echo enforce)"
     say "  standards   git, code (per stack), security; pre-commit + commit-msg hooks; CI ${A_CI:-$(detect_ci "$R")}; trace check warn"
+    say "  enforcement ready gate; in CI: design check, coverage >= 80%, AI code review ($([ "$MODE" = existing ] && echo "warn - existing project" || echo "enforce; AI review warn until its key is set"))"
     say ""
     ask_choice EXPRESS "Use this setup? Enter = yes, c = customize step by step, n = cancel" yes yes c n
     case "$EXPRESS" in
@@ -434,8 +450,16 @@ cmd_init() {
   for s in $ALL_STACKS; do stack_conf "$s" >/dev/null || warn "no stack definition for '$s' (stacks/$s.conf) - treated as generic"; done
 
   ask_choice IDS "Work-item ids: ado (12345), jira (PAY-12), dataplane (E-03-06)" "${A_IDS:-$([ "$LAYOUT" = workspace ] || [ "$IN_WS" = on ] && echo dataplane || echo ado)}" ado jira dataplane
-  ask ADO_ORG "Azure DevOps organisation URL (blank to skip)" ""
-  ADO_PROJECT=""; [ -n "$ADO_ORG" ] && ask ADO_PROJECT "Azure DevOps project" ""
+  ADO_ORG=""; ADO_PROJECT=""; GITLAB_URL=""
+  ask_choice TRACKER "Where work items and pull requests live" "${A_TRACKER:-$(detect_tracker "$R")}" azure github gitlab none
+  if [ "$TRACKER" = azure ]; then
+    _rem=$(git -C "$R" remote get-url origin 2>/dev/null); _on=$(ado_org_name "$_rem"); D_ORG=""
+    case "$_rem" in *dev.azure.com*|*visualstudio.com*) D_ORG="https://dev.azure.com/$_on" ;; esac
+    D_PRJ=$(printf '%s' "$_rem" | sed -n -E 's#.*dev\.azure\.com[:/](v3/)?[^/]+/([^/]+)/.*#\2#p' | sed 's/%20/ /g')
+    ask ADO_ORG "Azure DevOps organisation URL" "$D_ORG"
+    [ -n "$ADO_ORG" ] && ask ADO_PROJECT "Azure DevOps project" "$D_PRJ"
+  fi
+  [ "$TRACKER" = gitlab ] && GITLAB_URL=$(gitlab_base "$(git -C "$R" remote get-url origin 2>/dev/null)")
   D_BRANCH=$(git -C "$R" symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null | sed 's|^origin/||')
   [ -n "$D_BRANCH" ] || D_BRANCH=$(git -C "$R" symbolic-ref --short HEAD 2>/dev/null || echo main)
   ask BRANCH "Default branch" "$D_BRANCH"
@@ -445,6 +469,14 @@ cmd_init() {
   note "Each agent gets the same guardrails through its own hook config, and the workflows as its commands."
   ask AGENTS "Agents people use here ($ALL_AGENTS)" "${A_AGENTS:-$(detect_agents "$R")}"
   AGENTS=$(printf '%s' "$AGENTS" | tr ',' ' ')
+  CONNECT=none
+  if [ "$TRACKER" != none ]; then
+    note "How agents create PRs and work items in $TRACKER - each person signs in with their OWN account:"
+    note "  cli  = git + $(case "$TRACKER" in azure) echo 'az (azure-devops extension)' ;; github) echo gh ;; gitlab) echo glab ;; esac), signed in once per PC (works with every agent)"
+    note "  mcp  = the $TRACKER MCP server, registered in each agent's project MCP config (sign in inside the agent)"
+    note "  both = either; workflows prefer the MCP tools when the agent has them"
+    ask_choice CONNECT "Connect agents to $TRACKER through" "${A_CONNECT:-cli}" cli mcp both none
+  fi
   note "Org-wide locking: machine-level files (deployed by Platform) that lock chosen guardrails on for"
   note "every project and every agent - even projects that never ran aidlc init."
   ask_yn ORG "Generate org-wide policy files for these agents (aidlc-org-policy/, for Platform to deploy)?" "${A_ORG:-no}"
@@ -457,7 +489,7 @@ cmd_init() {
   # ================================================================ 3. BA process
   step "BA process (requirements, stories, acceptance criteria)"
   note "Yes generates: BRD, PRD, story, review and research templates; the planning and sources folders;"
-  note "the BA workflows (import-sources, write-brd, write-prd, refine-backlog, write-story,"
+  note "the BA workflows (import-sources, write-brd, write-prd, refine-backlog, write-story, sync-board,"
   note "requirements-from-code) for every selected agent - BRD and PRD generated from a brief or attached files."
   ask_yn PROC_BA "Set up the BA process?" yes
   P1_MIN=3; [ "$PROC_BA" = on ] && ask P1_MIN "Minimum acceptance criteria for a P1 story (Definition of Ready)" 3
@@ -480,12 +512,22 @@ cmd_init() {
   note "story-complete, create-pr, write-adr, threat-model) with code and security reviewer agents."
   ask_yn PROC_DEV "Set up the Dev process?" yes
   FEAT=""
+  COV_MODE=off; COV_MIN=80
+  if [ "$PROC_DEV" = on ] || [ "$PROC_QA" = on ]; then
+    note "Coverage gate: CI runs the tests with coverage and fails below a line-coverage floor."
+    ask_choice COV_MODE "Coverage gate in CI: off, warn or enforce" "$([ "$MODE" = existing ] && echo warn || echo enforce)" off warn enforce
+    [ "$COV_MODE" != off ] && ask COV_MIN "  Minimum line coverage (%)" 80
+  fi
   i=1; while [ $i -le $NPARTS ]; do
     d=$(pget DIR $i); st=$(pget STACKS $i); lbl=$([ "$d" = . ] && echo "" || echo " for $d/")
     pset BUILD $i ""; pset TEST $i ""
     if [ "$PROC_DEV" = on ] || [ "$PROC_QA" = on ]; then
       ask B "  Build command$lbl" "$(stack_cmds build_cmd "$st" "$R/$d")"; pset BUILD $i "$B"
       ask Tc "  Test command$lbl" "$(stack_cmds test_cmd "$st" "$R/$d")"; pset TEST $i "$Tc"
+      pset COV $i ""
+      if [ "$COV_MODE" != off ]; then
+        D_CV=$(stack_cmds coverage_cmd "$st" "$R/$d"); ask Cv "  Test command with coverage$lbl" "${D_CV:-$Tc}"; pset COV $i "$Cv"
+      fi
     fi
     i=$((i+1))
   done
@@ -494,6 +536,9 @@ cmd_init() {
     ask_yn FEATDOC "Keep a document per feature (docs/features/<area>.md), owed when the agent changes it?" "$([ -n "$D_FEAT" ] && echo yes || echo no)" "Needs a folder-per-feature source layout."
     [ "$FEATDOC" = on ] && ask FEAT "  Feature source pattern ({area} = folder name)" "${D_FEAT:-src/features/{area}/}"
   fi
+  note "Architect: write-design, review-design, tech-stack-decision, write-adr, threat-model, with an"
+  note "architecture reviewer agent and the design, ADR and threat-model templates."
+  ask_yn PROC_ARCH "Set up the Architect process?" yes
   ask_yn PROC_PM "Set up the PM / Scrum Master process (sprint-plan, standup, sprint-review, status-report)?" yes
   ask_yn PROC_OPS "Set up the Release / Ops process (release-plan, go-live-check, incident)?" yes
 
@@ -503,6 +548,8 @@ cmd_init() {
   ask_yn G_DESTRUCTIVE "Destructive-command guard?" yes "Blocks rm -rf, force-push, history rewrite, DB drop, mass deletes; asks before push, cloud CLIs, migrations."
   ask_yn G_INTENT "Refuse 'delete the repo / database' prompts?" yes "Stops a catastrophic instruction before the agent starts on it."
   ask_yn G_STORY "No acceptance criteria -> no AI-generated code?" "$D_STORY" "The agent cannot write source until the work item's story/bug/spike exists. People typing code are never blocked."
+  G_READY=off
+  [ "$G_STORY" = on ] && ask_yn G_READY "Ready gate: code only for a story reviewed READY?" "$([ "$PROC_BA" = on ] && echo yes || echo no)" "The story's Readiness row becomes ready only on a READY verdict from review-artifact."
   ask_yn G_PCTX "Restate the current work item's rules on every prompt?" yes
   G_DOC=off; [ -n "$FEAT" ] && ask_yn G_DOC "Feature document owed before the agent's turn ends?" yes
   ask_yn G_SEC "Security check after every agent edit?" yes "Secrets, keys, weak crypto, injection patterns - caught the moment the agent writes them."
@@ -517,6 +564,18 @@ cmd_init() {
   H_PRE=off; { [ "$STD_CODE" = on ] || [ "$STD_SEC" = on ]; } && ask_yn H_PRE "Pre-commit hook enforcing the code/security standard for everyone?" yes
   H_MSG=$STD_GIT
   ask_choice CI "CI provider for the pull-request checks" "${A_CI:-$(detect_ci "$R")}" azure github gitlab none
+  DESIGN=off; AIREV=off; AIREV_AGENT=claude
+  if [ "$CI" != none ]; then
+    note "Design check: a PR touching high_risk_paths must add or cite an ADR or threat model."
+    ask_choice DESIGN "Design check in CI: off, warn or enforce" "$([ "$MODE" = existing ] && echo warn || echo enforce)" off warn enforce
+    note "AI code review: the code-reviewer agent runs headless on each PR; BLOCKER findings fail it."
+    note "Needs the team's API key as a CI secret (ANTHROPIC_API_KEY, OPENAI_API_KEY or GEMINI_API_KEY)."
+    ask_choice AIREV "AI code review in CI: off, warn or enforce" warn off warn enforce
+    if [ "$AIREV" != off ]; then
+      D_AA=claude; for a in $AGENTS; do case "$a" in claude|codex|gemini) D_AA=$a; break ;; esac; done
+      ask_choice AIREV_AGENT "  Reviewer CLI in CI" "$D_AA" claude codex gemini
+    fi
+  fi
 
   # ---------------------------------------------------------------- derived values
   case "$IDS" in
@@ -538,9 +597,11 @@ cmd_init() {
     say "  part        $(pget DIR $i)  [$(pget ROLE $i)]  $(pget STACKS $i)$( f=$(pget FW $i); [ -n "$f" ] && echo " ($f)")"
     i=$((i+1)); done
   say "  agents      $AGENTS$([ "$ORG" = on ] && echo " + org-wide policy (locks: $ORG_LOCKS)")"
-  say "  processes   BA=$PROC_BA QA=$PROC_QA Dev=$PROC_DEV PM=$PROC_PM Ops=$PROC_OPS"
+  say "  tracker     $TRACKER$([ "$TRACKER" != none ] && echo " via $CONNECT")$([ -n "$ADO_ORG" ] && echo " ($ADO_ORG${ADO_PROJECT:+/$ADO_PROJECT})")"
+  say "  processes   BA=$PROC_BA QA=$PROC_QA Dev=$PROC_DEV Arch=$PROC_ARCH PM=$PROC_PM Ops=$PROC_OPS"
   say "  guardrails  destructive=$G_DESTRUCTIVE intent=$G_INTENT story=$G_STORY prompt=$G_PCTX doc=$G_DOC security=$G_SEC quality=$G_QUAL gate_mode=$GATE"
   say "  standards   git=$STD_GIT code=$STD_CODE security=$STD_SEC pre-commit=$H_PRE ci=$CI trace=$TRACE"
+  say "  enforcement ready_gate=$G_READY design=$DESIGN coverage=$COV_MODE$([ "$COV_MODE" != off ] && echo " (>= $COV_MIN%)") ai_review=$AIREV$([ "$AIREV" != off ] && echo " ($AIREV_AGENT)")"
   if can_ask; then ask_yn GO "Generate these files now?" yes; [ "$GO" = on ] || { say "Nothing written."; rm -rf "$TMPD"; return 0; }; fi
 
   say ""; say "Writing (nothing is committed or pushed):"
@@ -577,6 +638,8 @@ cmd_init() {
   say "  5. Branch policy: CI required, >= 1 reviewer, reset on push (docs/ADOPTION.md)."
   [ "$GATE" = observe ] && say "  6. After a sprint, read .git/aidlc-audit.log, then raise gate_mode to warn, then enforce."
   [ "$PROC_BA" = on ] && say "  BA: start with the write-prd workflow (or requirements-from-code on an existing codebase)."
+  [ "$AIREV" != off ] && say "  AI review: add the team's $(case "$AIREV_AGENT" in claude) echo ANTHROPIC_API_KEY ;; codex) echo OPENAI_API_KEY ;; gemini) echo GEMINI_API_KEY ;; esac) as a secret CI variable (never a person's key)."
+  [ "$CONNECT" != none ] && say "  Everyone, once per PC: aidlc connect   (signs you in to $TRACKER with your own account)"
 
   # ---- self-test: the guardrails answer, in every selected agent's format (skip: --no-test / --no)
   if [ "$DRY" = no ] && [ "${NOTEST:-no}" = no ]; then
@@ -599,6 +662,8 @@ generate_repo() {
   G=$1; KIND=$2; SCOPE=$3; G_STACKS=$4; G_FW=$5; G_BUILD=$6; G_TEST=$7; G_PROOT=$8; G_PART=$9
   WF_PLUGINS=$(plugins_for "$SCOPE")
   P_STACKS=$(printf '%s' "$G_STACKS${G_FW:+ ($G_FW)}"); P_BUILD=${G_BUILD:-<build command>}; P_TEST=${G_TEST:-<test command>}
+  if [ "$KIND" = planning ]; then G_COV=""; elif [ "$G_PART" -gt 0 ]; then G_COV=$(pget COV "$G_PART"); else G_COV=$(mono_cmd COV); fi
+  P_CI_TEST=$P_TEST; [ "$COV_MODE" != off ] && [ -n "$G_COV" ] && P_CI_TEST=$G_COV
   EXT=$(stack_union extensions "$G_STACKS"); [ -n "$EXT" ] || EXT="cs ts tsx js jsx py java kt go rs php rb swift dart cpp h scala ex sql"
   TGLOBS=$(stack_union test_globs "$G_STACKS")
   ROLE_LINE=""; [ "$G_PART" -gt 0 ] && ROLE_LINE="part_role: $(pget ROLE "$G_PART")"
@@ -622,6 +687,7 @@ agents: $AGENTS
 process_ba: $PROC_BA
 process_qa: $PROC_QA
 process_dev: $PROC_DEV
+process_arch: $PROC_ARCH
 process_pm: $PROC_PM
 process_ops: $PROC_OPS
 
@@ -629,6 +695,16 @@ process_ops: $PROC_OPS
 gate_mode: $GATE
 security_mode: enforce
 trace_mode: $TRACE
+
+# Enforcement add-ons. ready_gate: code only for a story reviewed READY (on | off).
+# In CI (off | warn | enforce): design_mode - high_risk_paths changes need an ADR or threat model;
+# coverage_mode - line coverage >= coverage_min; ai_review - headless AI review, BLOCKER fails.
+ready_gate: $G_READY
+design_mode: $([ "$KIND" = planning ] && echo off || echo "$DESIGN")
+coverage_mode: $([ "$KIND" = planning ] && echo off || echo "$COV_MODE")
+coverage_min: $COV_MIN
+ai_review: $([ "$KIND" = planning ] && echo off || echo "$AIREV")
+ai_review_agent: $AIREV_AGENT
 
 # Guardrails (on | off). AIDLC_LOCKED_GUARDS in the environment can force any of them on.
 guard_destructive: $G_DESTRUCTIVE
@@ -661,13 +737,20 @@ memory_file: docs/memory.md
 # Work items: branch <type>/<ID>-<slug>, e.g. $P_BRANCH_EXAMPLE
 id_regex: $IDRE
 id_shape_types: $SHAPE
+
+# Tracker and repository: where work items and PRs live, and how agents reach them
+# (cli | mcp | both | none). Each person signs in with their own account: aidlc connect.
+tracker: $TRACKER
+connect: $CONNECT
 ado_org: $ADO_ORG
 ado_project: $ADO_PROJECT
+gitlab_url: $GITLAB_URL
 default_branch: $BRANCH
 
 # Commands the agents and workflows run.
 build_cmd: $G_BUILD
 test_cmd: $G_TEST
+coverage_cmd: $G_COV
 e2e_cmd: $E2E
 
 # What counts as source, and where tests live (trace check).
@@ -729,6 +812,7 @@ p1_min_acs: $P1_MIN" || true
       *) warn "agent '$a' has no hook adapter: it reads AGENTS.md; pre-commit + CI enforce the standards (docs/AGENTS.md, tier 2)" ;;
     esac
   done
+  case "$CONNECT" in mcp|both) gen_mcp "$G" ;; esac
 
   # ---- planning artefacts: the planning repo, a single repo, or a monorepo root keep their own
   if [ "$G_PROOT" = . ]; then
@@ -739,7 +823,7 @@ p1_min_acs: $P1_MIN" || true
   else
     ok "stories, templates and planning come from the planning repo at $G/.. ($WORK)"
   fi
-  [ "$PROC_DEV" = on ] && [ "$KIND" != planning ] && { write_new "$G/docs/adr/.gitkeep" "" >/dev/null || true; }
+  { [ "$PROC_DEV" = on ] || [ "$PROC_ARCH" = on ]; } && [ "$KIND" != planning ] && { write_new "$G/docs/adr/.gitkeep" "" >/dev/null || true; }
 
   # ---- standards
   { [ "$STD_GIT" = on ] || [ "$STD_CODE" = on ] || [ "$STD_SEC" = on ] || [ "$H_PRE" = on ]; } && ensure standards
@@ -772,6 +856,10 @@ p1_min_acs: $P1_MIN" || true
   if ! grep -q '^\.aaid-story$' "$G/.gitignore" 2>/dev/null; then
     [ "$DRY" = no ] && printf '\n# iMark AIDLC: local, dated exemption - never committed\n.aaid-story\n' >> "$G/.gitignore"
     add "$G/.gitignore: .aaid-story"
+  fi
+  if [ "$KIND" != planning ] && [ "$AIREV" != off ] && ! grep -q '^aidlc-ai-review\.md$' "$G/.gitignore" 2>/dev/null; then
+    [ "$DRY" = no ] && printf '# iMark AIDLC: the AI review report CI writes\naidlc-ai-review.md\n' >> "$G/.gitignore"
+    add "$G/.gitignore: aidlc-ai-review.md"
   fi
 }
 
@@ -806,6 +894,7 @@ stacks: $st
 frameworks: $(pget FW "$2")
 build_cmd: $(pget BUILD "$2")
 test_cmd: $(pget TEST "$2")
+coverage_cmd: $(pget COV "$2")
 source_extensions: $(stack_union extensions "$st")
 trace_test_globs: $(stack_union test_globs "$st")" || true
   write_new "$P/$(ctx_file "$P")" "$(part_agents_md "$2" "$1")" || true
@@ -846,6 +935,8 @@ guards_table() {
   printf '| `guard_destructive` | %s |\n| `guard_intent` | %s |\n| `guard_story` | %s |\n| `guard_protected` | on |\n' "$G_DESTRUCTIVE" "$G_INTENT" "$G_STORY"
   printf '| `guard_prompt_context` | %s |\n| `guard_doc` | %s |\n| `guard_security_edit` | %s |\n| `guard_quality` | %s |\n' "$G_PCTX" "$G_DOC" "$G_SEC" "$G_QUAL"
   printf '| `hook_pre_commit` | %s |\n| `hook_commit_msg` | %s |\n| `ci_provider` | %s |\n| `trace_mode` | %s |\n| `gate_mode` | %s |\n' "$H_PRE" "$H_MSG" "$CI" "$TRACE" "$GATE"
+  printf '| `ready_gate` | %s |\n| `design_mode` (CI) | %s |\n| `coverage_mode` (CI) | %s |\n| `ai_review` (CI) | %s |\n' \
+    "$G_READY" "$DESIGN" "$COV_MODE$([ "$COV_MODE" != off ] && echo " (>= $COV_MIN%)")" "$AIREV"
 }
 stack_files() {  # stack_files <dir> <stacks> : default linter/formatter configs, only if absent
   for s in $2; do
@@ -917,7 +1008,8 @@ gen_claude() {
   \"hooks\": {
     \"UserPromptSubmit\": [{\"hooks\": [$(c prompt 15)]}],
     \"PreToolUse\": [{\"matcher\": \"Edit|Write|MultiEdit|NotebookEdit\", \"hooks\": [$(c pre-edit 15)]},
-                     {\"matcher\": \"Bash|PowerShell\", \"hooks\": [$(c pre-shell 25)]}],
+                     {\"matcher\": \"Bash|PowerShell\", \"hooks\": [$(c pre-shell 25)]},
+                     {\"matcher\": \"mcp__.*\", \"hooks\": [$(c pre-mcp 15)]}],
     \"PostToolUse\": [{\"matcher\": \"Edit|Write|MultiEdit|NotebookEdit\", \"hooks\": [$(c post-edit 30)]}],
     \"Stop\": [{\"hooks\": [$(c stop 280)]}]
   }
@@ -948,7 +1040,8 @@ gen_gemini() {
   \"hooks\": {
     \"BeforeAgent\": [{\"matcher\": \"*\", \"hooks\": [$(c prompt 15000)]}],
     \"BeforeTool\": [{\"matcher\": \"write_file|replace\", \"hooks\": [$(c pre-edit 15000)]},
-                     {\"matcher\": \"run_shell_command\", \"hooks\": [$(c pre-shell 25000)]}],
+                     {\"matcher\": \"run_shell_command\", \"hooks\": [$(c pre-shell 25000)]},
+                     {\"matcher\": \"mcp_.*\", \"hooks\": [$(c pre-mcp 15000)]}],
     \"AfterTool\": [{\"matcher\": \"write_file|replace\", \"hooks\": [$(c post-edit 30000)]}],
     \"AfterAgent\": [{\"matcher\": \"*\", \"hooks\": [$(c stop 280000)]}]
   }
@@ -968,7 +1061,8 @@ gen_codex() {
   \"hooks\": {
     \"UserPromptSubmit\": [{\"hooks\": [$(c prompt 15)]}],
     \"PreToolUse\": [{\"matcher\": \"^apply_patch\$\", \"hooks\": [$(c pre-edit 15)]},
-                     {\"matcher\": \"^Bash\$\", \"hooks\": [$(c pre-shell 25)]}],
+                     {\"matcher\": \"^Bash\$\", \"hooks\": [$(c pre-shell 25)]},
+                     {\"matcher\": \"^mcp__.*\", \"hooks\": [$(c pre-mcp 15)]}],
     \"PostToolUse\": [{\"matcher\": \"^apply_patch\$\", \"hooks\": [$(c post-edit 30)]}],
     \"Stop\": [{\"hooks\": [$(c stop 280)]}]
   }
@@ -983,6 +1077,7 @@ gen_cursor() {
     \"beforeSubmitPrompt\": [$(c prompt 15)],
     \"preToolUse\": [{\"command\":\"sh .aidlc/hooks/aidlc-hook.sh cursor pre-edit\",\"timeout\":15,\"matcher\":\"Write\"}],
     \"beforeShellExecution\": [$(c pre-shell 25)],
+    \"beforeMCPExecution\": [$(c pre-mcp 15)],
     \"afterFileEdit\": [$(c post-edit 30)],
     \"stop\": [$(c stop 280)]
   }
@@ -1018,6 +1113,66 @@ description: $(wf_desc "$n")
 Read \`.aidlc/workflows/$n.md\` and follow it step by step." >/dev/null && NEWW=$((NEWW+1))
   done
   wrappers_said "$1/.github/prompts/*.prompt.md -> .aidlc/workflows/"
+}
+
+# ---- MCP: the tracker's MCP server in each selected agent's PROJECT config (connect: mcp|both).
+# No secret is written: every person signs in with their own account. Azure DevOps runs
+# Microsoft's local server (npx @azure-devops/mcp, browser sign-in); GitHub uses GitHub's hosted
+# server with the person's own token (GITHUB_TOKEN, e.g. from `gh auth token`); GitLab uses the
+# instance's built-in server, where the agent runs the OAuth sign-in.
+mcp_server_json() {  # mcp_server_json <dialect: std | cursor | gemini> : the "name": {...} entry
+  case "$TRACKER" in
+    azure)
+      o=$(ado_org_name "${ADO_ORG:-$(git -C "$G" remote get-url origin 2>/dev/null)}")
+      t=""; [ "$1" = gemini ] || t='"type": "stdio", '
+      tr=""; [ "$1" = gemini ] && tr=', "trust": false'
+      ev=""; [ -n "${ADO_PROJECT:-}" ] && ev=$(printf ', "env": { "ado_mcp_project": "%s" }' "$(jesc "$ADO_PROJECT")")
+      printf '"azure-devops": { %s"command": "npx", "args": ["-y", "@azure-devops/mcp", "%s", "-d", "core", "work", "work-items", "repositories", "pipelines", "wiki", "search"]%s%s }' \
+        "$t" "$(jesc "$o")" "$ev" "$tr" ;;
+    github)
+      case "$1" in
+        std)    printf '"github": { "type": "http", "url": "https://api.githubcopilot.com/mcp/", "headers": { "Authorization": "Bearer ${GITHUB_TOKEN}" } }' ;;
+        cursor) printf '"github": { "url": "https://api.githubcopilot.com/mcp/", "headers": { "Authorization": "Bearer ${env:GITHUB_TOKEN}" } }' ;;
+        gemini) printf '"github": { "httpUrl": "https://api.githubcopilot.com/mcp/", "headers": { "Authorization": "Bearer ${GITHUB_TOKEN}" }, "trust": false }' ;;
+      esac ;;
+    gitlab)
+      u="${GITLAB_URL:-$(gitlab_base "$(git -C "$G" remote get-url origin 2>/dev/null)")}/api/v4/mcp"
+      case "$1" in
+        std)    printf '"gitlab": { "type": "http", "url": "%s" }' "$u" ;;
+        cursor) printf '"gitlab": { "url": "%s" }' "$u" ;;
+        gemini) printf '"gitlab": { "httpUrl": "%s", "trust": false }' "$u" ;;
+      esac ;;
+  esac
+}
+mcp_codex_toml() {
+  case "$TRACKER" in
+    azure) o=$(ado_org_name "${ADO_ORG:-$(git -C "$G" remote get-url origin 2>/dev/null)}")
+      printf '[mcp_servers.azure-devops]\ncommand = "npx"\nargs = ["-y", "@azure-devops/mcp", "%s", "-d", "core", "work", "work-items", "repositories", "pipelines", "wiki", "search"]\n' "$o"
+      [ -n "$ADO_PROJECT" ] && printf 'env = { ado_mcp_project = "%s" }\n' "$ADO_PROJECT" ;;
+    github) printf '[mcp_servers.github]\nurl = "https://api.githubcopilot.com/mcp/"\nbearer_token_env_var = "GITHUB_TOKEN"\n' ;;
+    gitlab) printf '[mcp_servers.gitlab]\nurl = "%s/api/v4/mcp"\n' "${GITLAB_URL:-$(gitlab_base "$(git -C "$G" remote get-url origin 2>/dev/null)")}" ;;
+  esac
+}
+mcp_name() { case "$TRACKER" in azure) echo azure-devops ;; *) echo "$TRACKER" ;; esac; }
+mcp_json_file() {  # mcp_json_file <path> <entry> [extra top-level fields]
+  if [ -f "$1" ] && grep -q "\"$(mcp_name)\"" "$1" 2>/dev/null; then ok "$1 already registers the $(mcp_name) MCP server"; return; fi
+  frag="{ \"mcpServers\": { $2 } }"
+  if [ ! -e "$1" ]; then write_new "$1" "$(printf '{\n  "mcpServers": {\n    %s\n  }\n}' "$2")"
+  elif json_merge "$1" "$frag"; then add "$1: $(mcp_name) MCP server added (everything else kept)"
+  else write_new "$1.aidlc-proposed" "$frag" >/dev/null; warn "merge $1.aidlc-proposed into $1 by hand (no python/node found)"; fi
+}
+gen_mcp() {  # gen_mcp <repo>
+  [ "$TRACKER" = none ] && return 0
+  case " $AGENTS " in *" claude "*|*" copilot "*) mcp_json_file "$1/.mcp.json" "$(mcp_server_json std)" ;; esac   # Claude Code and Copilot (CLI, VS Code) share .mcp.json
+  case " $AGENTS " in *" cursor "*) mcp_json_file "$1/.cursor/mcp.json" "$(mcp_server_json cursor)" ;; esac
+  case " $AGENTS " in *" gemini "*) mcp_json_file "$1/.gemini/settings.json" "$(mcp_server_json gemini)" ;; esac
+  case " $AGENTS " in *" codex "*)
+    f="$1/.codex/config.toml"
+    if [ -f "$f" ] && grep -q "^\[mcp_servers\.$(mcp_name)\]" "$f"; then ok "$f already registers the $(mcp_name) MCP server"
+    elif [ "$DRY" = yes ]; then add "$f (dry run)"
+    else mkdir -p "$1/.codex"; { [ -s "$f" ] && echo; mcp_codex_toml; } >> "$f"; add "$f: $(mcp_name) MCP server"; fi ;;
+  esac
+  ok "MCP: each person signs in with their own account the first time a tracker tool runs (aidlc connect shows how)"
 }
 
 gen_ci() {  # gen_ci <repo> <provider>
@@ -1076,13 +1231,15 @@ engine_files() {
   { yon "$1" process_qa || yon "$1" process_ba; } && E="$E trace-check.sh"
   yon "$1" process_ba           && E="$E extract-text.sh"
   yon "$1" process_dev          && E="$E doc-check.sh"
+  # CI checks (design, coverage, AI review): each reads its own mode from aidlc.yaml at run time.
+  case "$(yget "$1" ci_provider)" in azure|github|gitlab) E="$E design-check.sh coverage-check.sh ai-review.sh" ;; esac
   case " $(yget "$1" agents) " in *" codex "*|*" copilot "*) E="$E aidlc-hook.ps1" ;; esac   # Windows shim: only they run hooks via PowerShell
   printf '%s\n' $E | awk '!s[$0]++'
 }
 vendor_files() {  # vendor_files <repo> [stacks]  (WF_PLUGINS selects the workflows)
   V="$1"; st=${2:-}
   [ -n "$st" ] || st=$(sed -n 's/^stacks:[[:space:]]*//p' "$V/aidlc.yaml" 2>/dev/null | head -1 | tr -d '\r')
-  [ -n "${WF_PLUGINS:-}" ] || WF_PLUGINS=$(ls "$V/.aidlc/workflows" >/dev/null 2>&1 && echo "core ba dev qa pm ops")
+  [ -n "${WF_PLUGINS:-}" ] || WF_PLUGINS=$(ls "$V/.aidlc/workflows" >/dev/null 2>&1 && echo "core ba dev arch qa pm ops")
   if [ "$DRY" = yes ]; then add "$V/.aidlc/ engine, stacks, workflows + VERSION (dry run)"; return; fi
   mkdir -p "$V/.aidlc/hooks/adapters" "$V/.aidlc/stacks" "$V/.aidlc/workflows" "$V/.aidlc/agents"
   # Only the engine scripts this project's answers need (aidlc.yaml), and only the adapters of
@@ -1216,6 +1373,34 @@ doctor_repo() {
     say "  (branch policy - required CI, reviewers, reset on push - is set in the git host; doctor cannot see it)"
   fi
 
+  trk=$(yval "$D" tracker); con=$(yval "$D" connect)
+  if [ -n "$trk" ] && [ "$trk" != none ]; then
+    say "Board and repository"
+    ok "tracker: $trk via ${con:-cli} - each person signs in once per PC: aidlc connect"
+    case "$con" in mcp|both)
+      for f in .claude/settings.json .gemini/settings.json .codex/hooks.json .cursor/hooks.json; do
+        [ -f "$D/$f" ] && ! grep -q 'pre-mcp' "$D/$f" && warn "$f does not check MCP tool calls - re-run aidlc init (adds the pre-mcp hook)"
+      done ;;
+    esac
+  fi
+
+  if [ $planning = no ]; then
+    say "Enforcement add-ons"
+    if [ "$AIDLC_READY_GATE" = on ]; then ok "ready_gate: on - code only for a story reviewed READY"
+    else warn "ready_gate: off - code may start on criteria nobody reviewed (ready_gate: on in aidlc.yaml)"; fi
+    cif=""; for f in "$D/azure-pipelines.yml" "$D/.github/workflows/aidlc.yml" "$D/.gitlab-ci.yml"; do [ -f "$f" ] && cif=$f; done
+    for chk in design:design_mode:AIDLC_DESIGN_MODE:design-check coverage:coverage_mode:AIDLC_COVERAGE_MODE:coverage-check ai:ai_review:AIDLC_AI_REVIEW:ai-review; do
+      key=$(printf '%s' "$chk" | cut -d: -f2); eval "m=\$$(printf '%s' "$chk" | cut -d: -f3)"; scr=$(printf '%s' "$chk" | cut -d: -f4)
+      [ "$m" = off ] && { warn "$key: off"; continue; }
+      if [ -n "$cif" ] && ! grep -q "$scr" "$cif"; then warn "$key: $m, but $(rel "$cif") does not run $scr.sh - add the step from the framework's ci/ template"
+      elif [ ! -f "$D/.aidlc/hooks/$scr.sh" ]; then warn "$key: $m, but .aidlc/hooks/$scr.sh is missing - run aidlc sync"
+      else ok "$key: $m (CI)"; fi
+    done
+    [ "$AIDLC_DESIGN_MODE" != off ] && [ -z "$AIDLC_HIGH_RISK" ] && warn "design_mode is on but high_risk_paths is empty - nothing is checked"
+    [ "$AIDLC_COVERAGE_MODE" != off ] && ok "coverage floor: $AIDLC_COVERAGE_MIN% of lines"
+    [ "$AIDLC_AI_REVIEW" != off ] && ok "AI review runs $AIDLC_AI_REVIEW_AGENT in CI - the team's API key must be a secret CI variable"
+  fi
+
   say "Standards and context"
   for k in git:GIT security:SECURITY code:CODE; do
     key=${k%%:*}; doc=${k#*:}
@@ -1291,7 +1476,8 @@ min_security_mode: enforce" || true
   \"hooks\": {
     \"UserPromptSubmit\": [{\"hooks\": [$(c prompt 15)]}],
     \"PreToolUse\": [{\"matcher\": \"Edit|Write|MultiEdit|NotebookEdit\", \"hooks\": [$(c pre-edit 15)]},
-                     {\"matcher\": \"Bash|PowerShell\", \"hooks\": [$(c pre-shell 25)]}],
+                     {\"matcher\": \"Bash|PowerShell\", \"hooks\": [$(c pre-shell 25)]},
+                     {\"matcher\": \"mcp__.*\", \"hooks\": [$(c pre-mcp 15)]}],
     \"PostToolUse\": [{\"matcher\": \"Edit|Write|MultiEdit|NotebookEdit\", \"hooks\": [$(c post-edit 30)]}],
     \"Stop\": [{\"hooks\": [$(c stop 280)]}]
   }
@@ -1303,7 +1489,8 @@ min_security_mode: enforce" || true
   \"hooks\": {
     \"BeforeAgent\": [{\"matcher\": \"*\", \"hooks\": [$(c prompt 15000)]}],
     \"BeforeTool\": [{\"matcher\": \"write_file|replace\", \"hooks\": [$(c pre-edit 15000)]},
-                     {\"matcher\": \"run_shell_command\", \"hooks\": [$(c pre-shell 25000)]}],
+                     {\"matcher\": \"run_shell_command\", \"hooks\": [$(c pre-shell 25000)]},
+                     {\"matcher\": \"mcp_.*\", \"hooks\": [$(c pre-mcp 15000)]}],
     \"AfterTool\": [{\"matcher\": \"write_file|replace\", \"hooks\": [$(c post-edit 30000)]}],
     \"AfterAgent\": [{\"matcher\": \"*\", \"hooks\": [$(c stop 280000)]}]
   }
@@ -1315,7 +1502,8 @@ min_security_mode: enforce" || true
   \"hooks\": {
     \"UserPromptSubmit\": [{\"hooks\": [$(c prompt 15)]}],
     \"PreToolUse\": [{\"matcher\": \"^apply_patch\$\", \"hooks\": [$(c pre-edit 15)]},
-                     {\"matcher\": \"^Bash\$\", \"hooks\": [$(c pre-shell 25)]}],
+                     {\"matcher\": \"^Bash\$\", \"hooks\": [$(c pre-shell 25)]},
+                     {\"matcher\": \"^mcp__.*\", \"hooks\": [$(c pre-mcp 15)]}],
     \"PostToolUse\": [{\"matcher\": \"^apply_patch\$\", \"hooks\": [$(c post-edit 30)]}],
     \"Stop\": [{\"hooks\": [$(c stop 280)]}]
   }
@@ -1328,6 +1516,7 @@ min_security_mode: enforce" || true
     \"beforeSubmitPrompt\": [$(c prompt 15)],
     \"preToolUse\": [$(c pre-edit 15 Write)],
     \"beforeShellExecution\": [$(c pre-shell 25)],
+    \"beforeMCPExecution\": [$(c pre-mcp 15)],
     \"afterFileEdit\": [$(c post-edit 30)],
     \"stop\": [$(c stop 280)]
   }
@@ -1478,10 +1667,278 @@ cmd_sync() {
   fi
   say "Review with git diff .aidlc/ and commit. Agent configs and docs are untouched; re-run init to add new ones."
 }
+# ---------------------------------------------------------------- connect: tracker + repo, per person
+# Every person signs in with their OWN account, on their own PC: nothing shared, no token in the
+# repo. Two ways for the agent to reach the tracker, chosen by `connect:` in aidlc.yaml:
+#   cli  - git, az (+ azure-devops extension), gh, glab, signed in once per machine
+#   mcp  - the tracker's MCP server, registered in each agent's project MCP config by init;
+#          the person signs in through the agent the first time it is used
+#   both - either; the workflows prefer the MCP tools when the agent has them
+# git push / pull always goes through git and Git Credential Manager.
+detect_tracker() {  # detect_tracker <dir>: azure | github | gitlab | none, from the origin remote
+  case "$(git -C "$1" remote get-url origin 2>/dev/null)" in
+    *dev.azure.com*|*visualstudio.com*) echo azure ;;
+    *github.com*) echo github ;;
+    *gitlab*) echo gitlab ;;
+    *) [ -n "${ADO_ORG:-}" ] && echo azure || echo none ;;
+  esac
+}
+ado_org_name() {  # ado_org_name <org url or remote url>: the organisation's name
+  printf '%s' "$1" | sed -E 's#^git@ssh\.dev\.azure\.com:v3/([^/]+)/.*#\1#;
+    s#^https?://([^@/]+@)?dev\.azure\.com/([^/]+).*#\2#; s#^https?://([^@/]+@)?([^./]+)\.visualstudio\.com.*#\2#'
+}
+gitlab_base() {  # gitlab_base <remote url>: https://host of a GitLab remote (default gitlab.com)
+  h=$(printf '%s' "$1" | sed -E 's#^git@([^:]+):.*#\1#; s#^https?://([^@/]+@)?([^/]+).*#\2#')
+  case "$h" in *gitlab*) echo "https://$h" ;; *) echo https://gitlab.com ;; esac
+}
+yval() { sed -n "s/^$2:[[:space:]]*//p" "$1/aidlc.yaml" 2>/dev/null | head -1 | tr -d '\r'; }
+install_hint() {  # install_hint <tool>: the install command for this OS
+  os=other; case "$(uname -s 2>/dev/null)" in MINGW*|MSYS*|CYGWIN*) os=win ;; Darwin) os=mac ;; Linux) os=linux ;; esac
+  case "$1:$os" in
+    az:win) echo "winget install -e --id Microsoft.AzureCLI" ;;   az:mac) echo "brew install azure-cli" ;;
+    az:*) echo "curl -sL https://aka.ms/InstallAzureCLIDeb | sudo bash   (or see https://aka.ms/azcli)" ;;
+    gh:win) echo "winget install -e --id GitHub.cli" ;;           gh:mac) echo "brew install gh" ;;
+    gh:*) echo "see https://cli.github.com (apt/dnf packages)" ;;
+    glab:win) echo "winget install -e --id GLab.GLab" ;;          glab:mac) echo "brew install glab" ;;
+    glab:*) echo "see https://gitlab.com/gitlab-org/cli#installation" ;;
+    node:win) echo "winget install -e --id OpenJS.NodeJS.LTS" ;;  node:mac) echo "brew install node" ;;
+    node:*) echo "see https://nodejs.org (version 20 or later)" ;;
+    git:win) echo "winget install -e --id Git.Git" ;; git:*) echo "see https://git-scm.com/downloads" ;;
+  esac
+}
+connect_offer() {  # connect_offer <question> <command...>: run a sign-in when the person agrees
+  q=$1; shift
+  if [ "$CHECK" = no ] && [ -n "$TTY" ]; then
+    printf '  %s [Y/n] ' "$q" > "$TTY"; read -r a < "$TTY" || a=n
+    case "$a" in ''|y|Y|yes) "$@" < "$TTY" > "$TTY" 2>&1 && return 0 ;; esac
+  fi
+  say "          run: $*"; return 1
+}
+connect_report() {  # connect_report <dir>: check (and, interactively, fix) this person's connections
+  D=$1
+  TRK=$(yval "$D" tracker); [ -n "$TRK" ] || TRK=$(detect_tracker "$D")
+  CON=$(yval "$D" connect); [ -n "$CON" ] || CON=cli
+  ORG=$(yval "$D" ado_org); PRJ=$(yval "$D" ado_project)
+  [ -n "$ORG" ] || { n=$(ado_org_name "$(git -C "$D" remote get-url origin 2>/dev/null)"); case "$n" in ''|http*|git@*) ;; *) ORG="https://dev.azure.com/$n" ;; esac; }
+  say "Connections for $(git config --get user.name 2>/dev/null || echo you) - tracker: $TRK, via: $CON"
+
+  # git itself: everyone, always
+  if command -v git >/dev/null 2>&1; then
+    h=$(git config --get credential.helper 2>/dev/null)
+    case "$(git -C "$D" remote get-url origin 2>/dev/null)" in
+      git@*|ssh://*) ok "git (SSH remote - your SSH key signs you in)" ;;
+      *) case "$h" in
+           *manager*|*osxkeychain*|*libsecret*) ok "git with a credential manager ($h): first push opens a browser sign-in" ;;
+           store|*" store"*) warn "git credential.helper is 'store' - your token sits in a plain-text file. Use Git Credential Manager: git config --global credential.helper manager" ;;
+           "") warn "git has no credential helper - install Git Credential Manager (bundled with Git for Windows)" ;;
+           *) ok "git (credential.helper: $h)" ;;
+         esac ;;
+    esac
+  else bad "git not installed - $(install_hint git)"; fi
+  [ "$TRK" = none ] && { say "  (no tracker configured: set tracker: in aidlc.yaml)"; return 0; }
+
+  case "$CON" in cli|both)
+    case "$TRK" in
+      azure)
+        if ! command -v az >/dev/null 2>&1; then warn "az (Azure CLI) not installed - $(install_hint az)"
+        else
+          if az extension show --name azure-devops >/dev/null 2>&1; then ok "az + azure-devops extension"
+          else warn "az has no azure-devops extension"; connect_offer "Add it now?" az extension add --name azure-devops; fi
+          if az account show >/dev/null 2>&1; then ok "az signed in as $(az account show --query user.name -o tsv 2>/dev/null)"
+          else warn "az not signed in"; connect_offer "Sign in now (opens a browser)?" az login --allow-no-subscriptions; fi
+          if [ -n "$ORG" ]; then
+            cur=$(az devops configure --list 2>/dev/null | sed -n 's/^organization[[:space:]]*=[[:space:]]*//p' | tr -d '\r')
+            if [ "${cur%/}" = "${ORG%/}" ]; then ok "az devops default organisation: $ORG"
+            else warn "az devops default organisation is '${cur:-unset}', project uses $ORG"
+                 connect_offer "Set the defaults for this project?" az devops configure --defaults organization="$ORG" ${PRJ:+project="$PRJ"}; fi
+          else warn "ado_org is empty in aidlc.yaml - workflows will ask for the organisation"; fi
+        fi ;;
+      github)
+        if ! command -v gh >/dev/null 2>&1; then warn "gh (GitHub CLI) not installed - $(install_hint gh)"
+        elif gh auth status >/dev/null 2>&1; then ok "gh signed in ($(gh api user --jq .login 2>/dev/null || echo ok))"
+        else warn "gh not signed in"; connect_offer "Sign in now (opens a browser)?" gh auth login --web; fi ;;
+      gitlab)
+        if ! command -v glab >/dev/null 2>&1; then warn "glab (GitLab CLI) not installed - $(install_hint glab)"
+        elif glab auth status >/dev/null 2>&1; then ok "glab signed in"
+        else warn "glab not signed in"; connect_offer "Sign in now?" glab auth login; fi ;;
+    esac ;;
+  esac
+
+  case "$CON" in mcp|both)
+    if [ "$TRK" = azure ]; then
+      if command -v npx >/dev/null 2>&1; then
+        v=$(node -v 2>/dev/null | sed 's/^v//; s/\..*//')
+        [ "${v:-0}" -ge 20 ] 2>/dev/null && ok "node $v + npx (runs the Azure DevOps MCP server)" || warn "node ${v:-?} - the Azure DevOps MCP server needs node 20+: $(install_hint node)"
+      else warn "npx not found - the Azure DevOps MCP server needs Node.js 20+: $(install_hint node)"; fi
+    fi
+    n=0
+    for f in .mcp.json .gemini/settings.json .codex/config.toml .cursor/mcp.json .vscode/mcp.json; do
+      [ -f "$D/$f" ] && grep -q -E 'azure-devops|api\.githubcopilot\.com/mcp|/api/v4/mcp' "$D/$f" 2>/dev/null && { ok "MCP server registered in $f"; n=$((n+1)); }
+    done
+    [ "$n" -gt 0 ] || warn "no MCP config with the tracker server - re-run: aidlc init $D (it keeps your files and adds what is missing)"
+    sn=$TRK; [ "$TRK" = azure ] && sn=azure-devops
+    if [ "$TRK" = github ]; then
+      if [ -n "${GITHUB_TOKEN:-}" ]; then ok "GITHUB_TOKEN is set (the GitHub MCP server signs in with it)"
+      else warn "GITHUB_TOKEN is not set - the GitHub MCP server uses your own token. With gh signed in:"
+        say "          bash/zsh: echo 'export GITHUB_TOKEN=\$(gh auth token)' >> ~/.bashrc"
+        say "          Windows:  setx GITHUB_TOKEN (gh auth token)   (PowerShell; open a new terminal after)"
+      fi
+    fi
+    case "$(uname -s 2>/dev/null)" in MINGW*|MSYS*|CYGWIN*)
+      [ "$TRK" = azure ] && [ -f "$D/.mcp.json" ] && command -v claude >/dev/null 2>&1 && {
+        say "  Windows + Claude Code: npx needs a cmd /c wrapper. A personal override (not committed):"
+        say "          claude mcp add --scope local azure-devops -- cmd /c npx -y @azure-devops/mcp $(ado_org_name "$ORG")"; } ;;
+    esac
+    say "  MCP sign-in happens inside the agent, with your own account, the first time a tracker tool runs:"
+    say "    Claude Code: /mcp   Gemini: /mcp auth $sn   Codex: codex mcp login $sn"
+    say "    Cursor: Settings > MCP   VS Code / Copilot: Start on the server in .mcp.json"
+    ;;
+  esac
+  return 0
+}
+cmd_connect() {
+  D=.; CHECK=no
+  while [ $# -gt 0 ]; do
+    case "$1" in --check) CHECK=yes ;; -*) die "unknown option $1" ;; *) D=$1 ;; esac; shift
+  done
+  [ -d "$D" ] || die "$D is not a directory"; D=$(cd "$D" && pwd)
+  (: < /dev/tty) 2>/dev/null && TTY=/dev/tty
+  connect_report "$D"
+  say ""; say "Result: $FAILS failing, $WARNS to fix"
+  [ "$CHECK" = no ] || [ "$WARNS" -eq 0 ]
+}
+
+# ======================================================================== metrics
+# A delivery and process report from evidence the project already has: git history, this clone's
+# guardrail audit log, the stories in work_dir and - with --board, signed in - the tracker.
+# Markdown on stdout (or --out), so a PM pastes it into a status report or a sprint review.
+cmd_metrics() {
+  D=.; DAYS=30; OUT=""; BOARD=no
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --days)  DAYS=$2; shift 2 ;;
+      --out)   OUT=$2; shift 2 ;;
+      --board) BOARD=yes; shift ;;
+      -*) die "unknown option $1" ;;
+      *) D=$1; shift ;;
+    esac
+  done
+  case "$DAYS" in ''|*[!0-9]*) die "--days takes a number of days" ;; esac
+  [ -d "$D" ] || die "$D is not a directory"; D=$(cd "$D" && pwd)
+  git -C "$D" rev-parse --git-dir >/dev/null 2>&1 || die "$D is not a git repository"
+  # shellcheck disable=SC1091
+  . "$HOOKS/aidlc-config.sh"; unset AIDLC_PRELOADED_FILE; aidlc_load "$D"
+  now=$(date +%s); from=$((now - DAYS * 86400))
+  SINCE=$(date -u -d "@$from" +%Y-%m-%d 2>/dev/null || date -u -r "$from" +%Y-%m-%d 2>/dev/null || echo "")
+  if [ -n "$OUT" ]; then metrics_report > "$OUT"; say "aidlc metrics: written to $OUT"; else metrics_report; fi
+}
+metrics_report() {
+  br=${AIDLC_DEFAULT_BRANCH:-main}
+  ref=$br; git -C "$D" rev-parse -q --verify "origin/$br" >/dev/null && ref="origin/$br"
+  git -C "$D" rev-parse -q --verify "$ref" >/dev/null || ref=HEAD
+  idre=${AIDLC_ID_REGEX:-[A-Za-z]+-[0-9]+}
+  printf '# Delivery metrics - %s\n\n' "${AIDLC_PROJECT_NAME:-$(basename "$D")}"
+  printf 'Last %s days%s, generated %s by aidlc metrics %s. Branch: `%s`.\n\n' "$DAYS" "${SINCE:+ (since $SINCE)}" "$(date +%Y-%m-%d)" "$VERSION" "$ref"
+
+  # ---- flow, from git
+  L=$(git -C "$D" log "$ref" --no-merges --since="$DAYS days ago" --format='%s' 2>/dev/null)
+  n=$(printf '%s' "$L" | grep -c . || true)
+  wi=$(printf '%s\n' "$L" | grep -c -E "$idre" || true)
+  ai=$(git -C "$D" log "$ref" --no-merges --since="$DAYS days ago" --format='%H%n%b' 2>/dev/null \
+       | grep -i -c -E '^co-authored-by:.*(claude|copilot|gemini|codex|cursor|openai|anthropic)' || true)
+  printf '## Flow (git)\n\n| Measure | Value |\n|---|---|\n'
+  printf '| Commits | %s |\n' "$n"
+  pct() { [ "${2:-0}" -gt 0 ] && awk -v a="$1" -v b="$2" 'BEGIN{printf "%d%%", a*100/b}' || printf -- '-'; }
+  printf '| Commits naming a work item | %s (%s) |\n' "$wi" "$(pct "$wi" "$n")"
+  printf '| Commits co-authored by an AI agent | %s (%s) |\n' "$ai" "$(pct "$ai" "$n")"
+  for t in feat fix refactor test docs chore perf ci build; do
+    c=$(printf '%s\n' "$L" | grep -c -E "^$t(\(|!|:)" || true); [ "$c" -gt 0 ] && printf '| `%s` commits | %s |\n' "$t" "$c"
+  done
+  fe=$(printf '%s\n' "$L" | grep -c -E '^feat(\(|!|:)' || true); fx=$(printf '%s\n' "$L" | grep -c -E '^fix(\(|!|:)' || true)
+  [ $((fe + fx)) -gt 0 ] && printf '| Fix share (fix / feat+fix) | %s |\n' "$(pct "$fx" $((fe + fx)))"
+  # Lead time: first commit of a merged branch -> its merge (real merges only; squash merges have no branch).
+  LT=$(git -C "$D" log "$ref" --merges --first-parent --since="$DAYS days ago" --format='%H %ct' 2>/dev/null | while read -r h t; do
+         f=$(git -C "$D" log --reverse --format=%ct "$h^1..$h^2" 2>/dev/null | head -1)
+         [ -n "$f" ] && echo $(( (t - f) / 3600 ))
+       done | sort -n)
+  m=$(printf '%s' "$LT" | grep -c . || true)
+  printf '| Merged branches | %s |\n' "$m"
+  if [ "$m" -gt 0 ]; then
+    printf '| Lead time, first commit to merge (median / max) | %s h / %s h |\n' \
+      "$(printf '%s\n' "$LT" | awk '{a[NR]=$1} END{print (NR%2 ? a[(NR+1)/2] : int((a[NR/2]+a[NR/2+1])/2))}')" "$(printf '%s\n' "$LT" | tail -1)"
+  fi
+
+  # ---- guardrails, from this clone's audit log
+  printf '\n## Guardrails (this clone'"'"'s audit log)\n\n'
+  g=$(git -C "$D" rev-parse --absolute-git-dir 2>/dev/null); lg="$g/aidlc-audit.log"
+  if [ -f "$lg" ]; then
+    A=$(awk -F'\t' -v s="$SINCE" 's == "" || substr($1, 1, 10) >= s' "$lg")
+    if [ -n "$A" ]; then
+      printf '| Event | Count |\n|---|---|\n'
+      printf '%s\n' "$A" | awk -F'\t' '{ k = $3; sub(/:.*/, "", k); c[k]++ } END { for (k in c) printf "| `%s` | %d |\n", k, c[k] }' | sort
+      printf '\nMost frequent reasons:\n\n'
+      printf '%s\n' "$A" | awk -F'\t' '{ r = $3; sub(/^[^:]*: */, "", r); print substr(r, 1, 90) }' | sort | uniq -c | sort -rn | head -5 \
+        | awk '{ n = $1; $1 = ""; sub(/^ /, ""); printf "- %d x %s\n", n, $0 }'
+      printf '\n`would-*` events are what observe mode let through: when they fall, raise gate_mode.\n'
+    else printf 'No guardrail events in this period.\n'; fi
+  else printf 'No audit log in this clone yet (%s) - it records every refusal and, in observe mode, what would have been refused. Each clone keeps its own: collect them per developer for a team view.\n' "$(rel "$lg")"; fi
+
+  # ---- work items, from work_dir
+  root=${AIDLC_PLANNING_ROOT:-$D}; W="$root/$AIDLC_WORK_DIR"
+  printf '\n## Work items (%s)\n\n' "$(printf '%s' "$W" | sed "s|^$D/||")"
+  if [ -d "$W" ]; then
+    st=0; rd=0; bg=0; rs=0; tp=0; so=0; rv=0; nr=0
+    for d in "$W"/*/; do
+      [ -d "$d" ] || continue
+      if [ -f "$d/story.md" ]; then st=$((st + 1))
+        grep -q -i -E '[*][*]Readiness[*][*][[:space:]]*\|[[:space:]]*`?ready' "$d/story.md" && rd=$((rd + 1)); fi
+      [ -f "$d/bug.md" ] && bg=$((bg + 1)); [ -f "$d/research.md" ] && rs=$((rs + 1))
+      [ -f "$d/test-plan.md" ] && { tp=$((tp + 1)); grep -q -E 'Verdict.*(PASS|SIGNED|ACCEPT)' "$d/test-plan.md" && so=$((so + 1)); }
+      for r in "$d"review*.md; do [ -f "$r" ] || continue; rv=$((rv + 1)); grep -q 'NOT_READY' "$r" && nr=$((nr + 1)); done
+    done
+    printf '| Measure | Value |\n|---|---|\n'
+    printf '| Stories | %s (ready: %s, %s) |\n| Bugs | %s |\n| Research spikes | %s |\n' "$st" "$rd" "$(pct "$rd" "$st")" "$bg" "$rs"
+    printf '| Reviews written | %s (NOT_READY: %s) |\n| Stories with a test plan | %s (%s) |\n| QA sign-offs | %s |\n' "$rv" "$nr" "$tp" "$(pct "$tp" "$st")" "$so"
+  else printf 'No work_dir at %s.\n' "$W"; fi
+
+  # ---- the board, signed in as the person running this (--board)
+  if [ "$BOARD" = yes ]; then
+    printf '\n## Board (%s)\n\n' "$(yval "$D" tracker)"
+    case "$(yval "$D" tracker)" in
+      azure)
+        if command -v az >/dev/null 2>&1 && az account show >/dev/null 2>&1; then
+          q="SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = @project AND [System.State] IN ('Closed','Done','Resolved') AND [Microsoft.VSTS.Common.ClosedDate] >= @today - $DAYS"
+          c=$(az boards query --wiql "$q" ${AIDLC_ADO_ORG:+--org "$AIDLC_ADO_ORG"} ${AIDLC_ADO_PROJECT:+--project "$AIDLC_ADO_PROJECT"} --query 'length(@)' -o tsv 2>/dev/null)
+          b=$(az boards query --wiql "SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = @project AND [System.WorkItemType] = 'Bug' AND [System.State] NOT IN ('Closed','Done','Resolved','Removed')" ${AIDLC_ADO_ORG:+--org "$AIDLC_ADO_ORG"} ${AIDLC_ADO_PROJECT:+--project "$AIDLC_ADO_PROJECT"} --query 'length(@)' -o tsv 2>/dev/null)
+          printf '| Measure | Value |\n|---|---|\n| Work items closed | %s |\n| Open bugs | %s |\n' "${c:-?}" "${b:-?}"
+        else printf 'Not signed in to Azure DevOps - run: aidlc connect\n'; fi ;;
+      github)
+        if command -v gh >/dev/null 2>&1 && gh auth status >/dev/null 2>&1; then
+          pr=$(gh pr list --state merged --search "merged:>=$SINCE" --limit 500 --json number --jq length 2>/dev/null)
+          ic=$(gh issue list --state closed --search "closed:>=$SINCE" --limit 500 --json number --jq length 2>/dev/null)
+          ib=$(gh issue list --state open --label bug --limit 500 --json number --jq length 2>/dev/null)
+          ct=$(gh pr list --state merged --search "merged:>=$SINCE" --limit 500 --json createdAt,mergedAt \
+               --jq '[.[] | ((.mergedAt|fromdate) - (.createdAt|fromdate))/3600] | if length > 0 then (sort | .[length/2|floor] | floor) else "-" end' 2>/dev/null)
+          printf '| Measure | Value |\n|---|---|\n| PRs merged | %s |\n| PR open to merge, median | %s h |\n| Issues closed | %s |\n| Open bugs (label bug) | %s |\n' "${pr:-?}" "${ct:-?}" "${ic:-?}" "${ib:-?}"
+        else printf 'Not signed in to GitHub - run: aidlc connect\n'; fi ;;
+      gitlab)
+        if command -v glab >/dev/null 2>&1 && glab auth status >/dev/null 2>&1; then
+          mr=$(glab mr list --merged --per-page 100 2>/dev/null | grep -c '^!' || true)
+          ib=$(glab issue list --label bug --per-page 100 2>/dev/null | grep -c '^#' || true)
+          printf '| Measure | Value |\n|---|---|\n| Merged MRs (latest 100) | %s |\n| Open bugs (label bug) | %s |\n' "$mr" "$ib"
+        else printf 'Not signed in to GitLab - run: aidlc connect\n'; fi ;;
+      *) printf 'No tracker in aidlc.yaml.\n' ;;
+    esac
+  fi
+}
+
 sync_one() {
   WF_PLUGINS="core"
-  for k in ba qa dev pm ops; do
+  for k in ba qa dev arch pm ops; do
     v=$(sed -n "s/^process_$k:[[:space:]]*//p" "$1/aidlc.yaml" | head -1 | tr -d '\r')
+    # A project set up before the architect role had write-adr and threat-model under Dev:
+    # with no process_arch key it keeps them, as the arch process, while Dev is on.
+    [ "$k" = arch ] && [ -z "$v" ] && v=$(yget "$1" process_dev)
     [ "$v" = off ] || WF_PLUGINS="$WF_PLUGINS $k"
   done
   rm -rf "$1/.aidlc/hooks" "$1/.aidlc/stacks" "$1/.aidlc/workflows" "$1/.aidlc/agents"
@@ -1494,7 +1951,9 @@ case "${1:-}" in
   doctor)  shift; cmd_doctor "$@" ;;
   sync)    shift; cmd_sync "$@" ;;
   selftest) shift; cmd_selftest "$@" ;;
+  connect)  shift; cmd_connect "$@" ;;
+  metrics)  shift; cmd_metrics "$@" ;;
   policy)   shift; cmd_policy "$@" ;;
   version|--version|-v) say "$VERSION" ;;
-  *) sed -n '2,31p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
+  *) sed -n '2,36p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
 esac

@@ -15,8 +15,9 @@ and every phase has an owner who signs its output.
 | **BA / Product Owner** | PRD, story and backlog workflows; a review verdict before a story reaches a sprint | [docs/guides/ba.md](docs/guides/ba.md) |
 | **QA** | test plans traced to acceptance criteria, automation, bug intake, the trace check, sign-off | [docs/guides/qa.md](docs/guides/qa.md) |
 | **Developer** | start → implement → explain → document → complete → PR, with gates that keep the agent honest | [docs/guides/developer.md](docs/guides/developer.md) |
-| **Tech Lead / Architect** | onboarding a repo, ADRs, threat model, high-risk review, gate rollout | [docs/guides/tech-lead.md](docs/guides/tech-lead.md) |
-| **PM / Scrum Master** | sprint plan, standup, status report, sprint review and metrics | [docs/guides/pm.md](docs/guides/pm.md) |
+| **Architect** | technical design, design review, technology choices, ADRs, threat models; the CI design check | [docs/guides/architect.md](docs/guides/architect.md) |
+| **Tech Lead** | onboarding a repo, high-risk review, gate rollout, AI review and coverage in CI | [docs/guides/tech-lead.md](docs/guides/tech-lead.md) |
+| **PM / Scrum Master** | sprint plan, standup, status report, sprint review and `aidlc metrics` | [docs/guides/pm.md](docs/guides/pm.md) |
 | **Release / Ops** | release plan and notes, go-live checklist, incident and postmortem | [docs/guides/ops.md](docs/guides/ops.md) |
 
 ## Supported AI coding agents
@@ -96,11 +97,11 @@ Full contract: [docs/SDLC-PHASES.md](docs/SDLC-PHASES.md).
 |---|---|---|---|---|
 | 0 | Onboard | Tech Lead | `aidlc init`, `aidlc doctor`, `requirements-from-code`, `remember` | doctor clean |
 | 1 | Requirements | BA | `import-sources`, `write-brd`, `write-prd`, `review-artifact` | BRD + PRD verdict READY; `trace-check --plan` clean |
-| 2 | Design | Tech Lead | `write-adr`, `threat-model`, `review-artifact` | ADRs accepted; threat model for high-risk scope |
+| 2 | Design | Architect | `write-design`, `review-design`, `tech-stack-decision`, `write-adr`, `threat-model` | design READY; ADRs accepted; threat model for high-risk scope (CI design check) |
 | 3 | Backlog & Plan | BA, PM, QA | `refine-backlog`, `write-story`, `test-plan`, `sprint-plan` | Definition of Ready |
-| 4 | Build | Developer | `start-work`, `implement`, `debug`, `explain-change`, `document-change`, `story-complete` | every AC met, developer review written |
+| 4 | Build | Developer | `start-work`, `implement`, `debug`, `explain-change`, `document-change`, `story-complete`, `fix-build` | every AC met, developer review written |
 | 5 | Test | QA | `test-plan`, `automate-tests`, `trace-check`, `raise-bug`, `qa-signoff` | sign-off PASS |
-| 6 | Review & Merge | Dev + reviewer | `create-pr`, reviewer agents | CI green, human approval |
+| 6 | Review & Merge | Dev + reviewer | `create-pr`, reviewer agents, `fix-build` | CI green (incl. coverage, design check, AI review), human approval |
 | 7 | Release | Ops | `release-plan`, `go-live-check` | go-live GO, signed |
 | 8 | Operate & Learn | Ops, PM, all | `incident`, `sprint-review`, `status-report`, `remember` | actions owned, lessons in memory |
 
@@ -120,13 +121,21 @@ this table. Commands are named differently per agent:
 | C. Project context | `AGENTS.md`, `aidlc.yaml`, ADRs, `docs/memory.md` | everyone's agent | it's the team's |
 | D. Git + CI | pre-commit, commit-msg, CI pipeline, branch policy | everyone | pre-commit yes (`--no-verify`, which the agent is denied); **CI no** |
 
-Process gates bind **the agent only**. These are "no acceptance criteria, no generated code"
-and "document the feature before the turn ends". A developer typing code by hand is held only
+Process gates bind **the agent only**. These are "no acceptance criteria, no generated code",
+"no code before the story is reviewed READY" (the ready gate) and "document the feature before
+the turn ends". A developer typing code by hand is held only
 to the code and security standards. Those bind everyone, at four fixed points:
 - after each agent edit
 - at the end of the agent's turn
 - at commit
 - at the pull request
+
+The pull request adds three checks that bind everyone, each `off`, `warn` or `enforce` in
+`aidlc.yaml`:
+- **design check**: a change to `high_risk_paths` must carry or cite an ADR or threat model;
+- **coverage gate**: line coverage from the tests' reports must reach `coverage_min`;
+- **AI code review**: the `code-reviewer` agent runs headless on the diff, and BLOCKER findings
+  fail the build.
 
 ## Repository layout
 

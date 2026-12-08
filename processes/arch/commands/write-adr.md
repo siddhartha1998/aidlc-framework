@@ -1,6 +1,6 @@
 ---
 description: Record an architecture decision as a numbered ADR — context, real options including doing nothing, the decision, its consequences and the signal that would reopen it.
-role: dev
+role: arch
 phase: 2
 argument-hint: "[decision title]"
 ---

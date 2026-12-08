@@ -3,6 +3,85 @@
 All notable changes to imark-aidlc. Versions follow [semver](https://semver.org): a project
 bumps its pinned version deliberately with `aidlc sync`.
 
+## 0.4.0 — architect role, enforcement add-ons, board connections
+
+**Added: the Architect role** (`process_arch`, asked in wizard step 5)
+- New workflows `write-design` (a technical design per story or epic, from the new
+  `design-template.md`), `review-design` (architecture review with a READY / READY_WITH_FIXES /
+  NOT_READY verdict) and `tech-stack-decision` (a weighted comparison, a PoC plan and a
+  `Proposed` ADR).
+- `write-adr` and `threat-model` move from Dev to the Architect process. A project with no
+  `process_arch` key keeps them as long as Dev is on, so `aidlc sync` changes nothing for it.
+- New read-only `architecture-reviewer` agent; new [architect guide](docs/guides/architect.md).
+
+**Added: enforcement add-ons.** Each has its own key and is **off when the key is missing**, so
+`aidlc sync` never switches a new gate on in an existing project. `init` asks for each one.
+- **Ready gate** (`ready_gate: on`): the agent may write code only for a story whose Readiness row
+  is `ready`, which `review-artifact` sets only on a READY verdict. Honours `gate_mode`.
+- **Design check in CI** (`design_mode`, `design-check.sh`): a PR touching `high_risk_paths` must
+  add an ADR or threat model, name an existing ADR in a commit or the story, or have a
+  `threat-model.md` in the story folder.
+- **Coverage gate in CI** (`coverage_mode`, `coverage_min`, `coverage-check.sh`): line coverage,
+  summed over every Cobertura, LCOV, JaCoCo and Go report the tests wrote. Every stack gains a
+  `coverage_cmd`, which CI's Test step runs instead of `test_cmd`.
+- **AI code review in CI** (`ai_review`, `ai_review_agent`, `ai-review.sh`): the `code-reviewer`
+  agent runs headless on the PR diff (Claude Code, Codex or Gemini CLI). It runs read-only, with no
+  shell, edits or web, and treats the diff as data. It writes `aidlc-ai-review.md`; in `enforce`,
+  a BLOCKER finding fails the build. The key is the team's, as a secret CI variable.
+- **`aidlc metrics`** `[dir] [--days N] [--board] [--out file]`: a Markdown delivery report.
+  - From git: commits naming a work item, AI-co-authored commits, commit types, fix share and
+    lead time.
+  - From the audit log: guardrail events by kind and the top reasons.
+  - From the stories: readiness, reviews, test plans and sign-offs.
+  - With `--board`: closed items, merged PRs and open bugs from the tracker, under the person's
+    own sign-in.
+- **`fix-build`** (Dev): finds the failed pipeline run with `az`, `gh`, `glab` or the MCP tools,
+  reads only the failed logs, classifies the failure, reproduces it locally and fixes it on the
+  branch. It never weakens a test, a gate or the pipeline.
+- `aidlc doctor` gains an "Enforcement add-ons" section.
+- All three CI templates gain the design, coverage and AI-review steps.
+
+**Changed**
+- Re-running or cancelling a pipeline (`gh run rerun`, `glab ci retry`, `az pipelines run`,
+  `az devops invoke --http-method POST`) now asks first. Reading runs and logs passes.
+
+**Board and repository connections** (since 0.3.0)
+- **Board and repository connections, per person.**
+  - New config keys: `tracker` (`azure` | `github` | `gitlab`) and `connect` (`cli` | `mcp` | `both`).
+  - The wizard asks for both, and takes the Azure DevOps organisation and project from the remote.
+  - `aidlc connect` checks and fixes one person's setup, with their own account: Git Credential
+    Manager, `az` + the azure-devops extension + defaults, `gh`, `glab`, Node for the MCP server,
+    and `GITHUB_TOKEN`. `--check` only reports.
+- **MCP as an alternative to the CLIs.**
+  - With `connect: mcp` or `both`, `init` registers the tracker's MCP server in each agent's
+    project config: `.mcp.json` (Claude Code and Copilot), `.cursor/mcp.json`,
+    `.gemini/settings.json` and `.codex/config.toml`.
+  - The servers: Microsoft's Azure DevOps server, GitHub's hosted server (the person's own
+    token from `GITHUB_TOKEN`), and GitLab's built-in server.
+  - No secret is written.
+- **MCP tool guard.** New `pre-mcp` hook event, under `guard_destructive`.
+  - Reads (get, list, search) pass. Changes (create, update, merge, run) ask the person.
+    Deletions are refused.
+  - Gemini and Codex cannot ask from a hook, so they hand changes to their own tool approval.
+  - MCP configs are protected files, so the agent may not add a server.
+- `gh` and `glab` commands that change the shared project (`pr create`/`merge`, `issue create`,
+  `release create`, `api -X POST` and others) now ask first, as `az` did. `repo delete` is refused.
+- New BA workflow **`sync-board`**.
+  - Pushes ready stories to Azure Boards, GitHub Issues or GitLab Issues, with their acceptance
+    criteria and `FR-n`/`BR-n` tags.
+  - Links each to its epic and writes the work-item id back into the story.
+  - `sync-board check` reports where the board and the files disagree.
+  - It never deletes or closes anything.
+- `create-pr`, `raise-bug` and `refine-backlog` use the MCP tools when connected, else the CLI.
+- Re-running `init` on a project that already has the hooks adds the new MCP hook. JSON merges now
+  keep a team's own hook and permission entries instead of replacing whole lists.
+- Fixed: `aidlc connect`, and the wizard without a terminal, no longer exit silently when
+  `/dev/tty` cannot be opened.
+
+**Fixed (tests)**
+- `run-stacks.sh` expected the old `stacks/<name>.conf` layout. `run-policy.sh` copied the engine
+  without the per-agent adapters.
+
 ## 0.3.0 — any language, any agent, every role
 
 **Breaking**

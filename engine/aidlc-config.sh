@@ -33,6 +33,13 @@ aidlc_defaults() {
   AIDLC_ADO_ORG=""; AIDLC_ADO_PROJECT=""; AIDLC_DEFAULT_BRANCH=""
   AIDLC_PROJECT_NAME=""; AIDLC_STACKS=""; AIDLC_AGENTS=""; AIDLC_CI_PROVIDER=""
   AIDLC_P1_MIN_ACS="3"
+  # Enforcement add-ons. A key missing from an older aidlc.yaml leaves the add-on OFF: switching
+  # a new gate on is a decision for the project (aidlc.yaml, then aidlc sync), never a side effect.
+  AIDLC_READY_GATE="off"                               # on: code only for a story reviewed READY
+  AIDLC_HIGH_RISK=""                                   # high_risk_paths globs
+  AIDLC_DESIGN_MODE="off"                              # off | warn | enforce (CI: ADR/threat model)
+  AIDLC_COVERAGE_MODE="off"; AIDLC_COVERAGE_MIN="80"   # CI: line-coverage floor
+  AIDLC_AI_REVIEW="off"; AIDLC_AI_REVIEW_AGENT="claude" # CI: headless AI review of the PR diff
   # Guardrail switches (docs/ARCHITECTURE.md section 3). Every one defaults ON: a key missing
   # from an older aidlc.yaml must never silently switch a guardrail off.
   for _g in $AIDLC_GUARDS; do eval "AIDLC_G_$_g=on"; done
@@ -164,6 +171,13 @@ aidlc_load() {  # aidlc_load <start-dir>
   _c agents; AIDLC_AGENTS="$v";  _c ci_provider; AIDLC_CI_PROVIDER="$v"
 
   _c p1_min_acs;          [ -n "$v" ] && AIDLC_P1_MIN_ACS="$v"
+  _c ready_gate;          case "$v" in on|off) AIDLC_READY_GATE="$v" ;; esac
+  _c high_risk_paths;     AIDLC_HIGH_RISK="$v"
+  _c design_mode;         case "$v" in off|warn|enforce) AIDLC_DESIGN_MODE="$v" ;; esac
+  _c coverage_mode;       case "$v" in off|warn|enforce) AIDLC_COVERAGE_MODE="$v" ;; esac
+  _c coverage_min;        case "$v" in [0-9]|[0-9][0-9]|100) AIDLC_COVERAGE_MIN="$v" ;; esac
+  _c ai_review;           case "$v" in off|warn|enforce) AIDLC_AI_REVIEW="$v" ;; esac
+  _c ai_review_agent;     case "$v" in claude|codex|gemini) AIDLC_AI_REVIEW_AGENT="$v" ;; esac
   for _g in $AIDLC_GUARDS; do
     _c "$_g"; case "$v" in off|false|no) eval "AIDLC_G_$_g=off" ;; esac
   done
@@ -267,7 +281,7 @@ aidlc_export() {
     AIDLC_TRACE_TEST_GLOBS AIDLC_BUILD_CMD AIDLC_TEST_CMD AIDLC_E2E_CMD \
     AIDLC_PLANNING_DIR AIDLC_ADR_DIR AIDLC_RELEASE_DIR AIDLC_INCIDENT_DIR AIDLC_MEMORY_FILE \
     AIDLC_ADO_ORG AIDLC_ADO_PROJECT AIDLC_DEFAULT_BRANCH AIDLC_PROJECT_NAME AIDLC_STACKS AIDLC_AGENTS \
-    AIDLC_CI_PROVIDER AIDLC_P1_MIN_ACS AIDLC_MACHINE_LOCKS AIDLC_MIN_GATE AIDLC_MIN_SEC AIDLC_POLICY_FOUND
+    AIDLC_CI_PROVIDER AIDLC_P1_MIN_ACS AIDLC_READY_GATE AIDLC_HIGH_RISK AIDLC_DESIGN_MODE     AIDLC_COVERAGE_MODE AIDLC_COVERAGE_MIN AIDLC_AI_REVIEW AIDLC_AI_REVIEW_AGENT AIDLC_MACHINE_LOCKS AIDLC_MIN_GATE AIDLC_MIN_SEC AIDLC_POLICY_FOUND
   for _g in $AIDLC_GUARDS; do export "AIDLC_G_$_g"; done
 }
 

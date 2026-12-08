@@ -58,3 +58,25 @@ deny|mkfs.ext4 /dev/sda1
 deny|npm publish
 deny|bash -c "rm -rf ."
 deny|cd Core && rm -rf ..
+# GitHub / GitLab CLIs: changes ask, deletes deny, reads pass
+ask|gh pr create --base main --title "feat: x" --body "AB#12"
+ask|gh pr merge 42 --squash
+ask|gh issue create --title "Story X" --body y
+ask|gh api -X POST repos/o/r/issues -f title=x
+ask|glab mr create --target-branch main --title x
+ask|glab issue create --title x
+deny|gh repo delete o/r --yes
+deny|glab repo delete o/r
+allow|gh pr view 42
+allow|gh pr list --state open
+allow|gh auth status
+allow|glab mr list
+# fix-build: reading logs passes, re-running or cancelling a pipeline asks
+allow|gh run view 123 --log-failed
+allow|gh run list --branch feat/12345-x --status failure --limit 1
+allow|az pipelines runs list --branch feat/12345-x --result failed --top 1
+allow|glab ci trace 991
+ask|gh run rerun 123 --failed
+ask|glab ci retry 991
+ask|az pipelines run --name api-ci --branch feat/12345-x
+ask|az devops invoke --area build --resource builds --http-method POST --in-file b.json

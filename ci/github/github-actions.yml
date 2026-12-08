@@ -69,6 +69,25 @@ jobs:
           BUILD_SOURCEBRANCH: ${{ github.head_ref }}
         run: sh .aidlc/hooks/trace-check.sh --branch --tests
 
+      - name: 'AIDLC: high-risk changes have an ADR or threat model (design_mode in aidlc.yaml)'
+        if: github.event_name == 'pull_request'
+        shell: sh
+        env:
+          BUILD_SOURCEBRANCH: ${{ github.head_ref }}
+        run: sh .aidlc/hooks/design-check.sh --diff "origin/${{ github.base_ref }}"
+
+      # The team's key, as a repository secret - never a person's. Forks get no secrets: the step
+      # then reports that it could not run (ai_review: warn) or fails (enforce).
+      - name: 'AIDLC: AI code review, BLOCKER findings fail (ai_review in aidlc.yaml)'
+        if: github.event_name == 'pull_request'
+        shell: sh
+        env:
+          BUILD_SOURCEBRANCH: ${{ github.head_ref }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: sh .aidlc/hooks/ai-review.sh --diff "origin/${{ github.base_ref }}"
+
       - name: 'AIDLC: guardrail-file changes'
         if: github.event_name == 'pull_request'
         shell: sh
@@ -90,4 +109,8 @@ jobs:
 
       - name: Test
         run: |
-          {{TEST_CMD}}
+          {{CI_TEST_CMD}}
+
+      - name: 'AIDLC: line-coverage floor (coverage_mode, coverage_min in aidlc.yaml)'
+        shell: sh
+        run: sh .aidlc/hooks/coverage-check.sh

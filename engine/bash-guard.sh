@@ -66,7 +66,7 @@ CMD=$(json_field command)
 
 # Fast path: most commands (build, test, ls, cat, grep) touch nothing this guard cares about.
 # One grep here saves ~2s of process start-up per command on Windows.
-printf '%s' "$CMD" | grep -q -i -E '(^|[^a-z])(rm|rd|rmdir|del|erase|ri|remove-item|find|git|tee|sed|cp|mv|copy|move|ren|rename-item|move-item|copy-item|set-content|add-content|out-file|new-item|ni|sc|ac|install|ln|truncate|dd|touch|chmod|python3?|py|node|perl|ruby|mkfs[.a-z0-9]*|format|format-volume|diskpart|clear-disk|initialize-disk|remove-partition|shutdown|stop-computer|restart-computer|terraform|helm|kubectl|az|gh|dotnet|ng|npx|sqlcmd|psql|mysql|sqlite3|invoke-sqlcmd|osql|curl|wget|invoke-webrequest|iwr|invoke-restmethod|irm|https?|npm|pnpm|yarn|powershell|pwsh|bash|sh|cmd)([^a-z]|$)|>' || exit 0
+printf '%s' "$CMD" | grep -q -i -E '(^|[^a-z])(rm|rd|rmdir|del|erase|ri|remove-item|find|git|tee|sed|cp|mv|copy|move|ren|rename-item|move-item|copy-item|set-content|add-content|out-file|new-item|ni|sc|ac|install|ln|truncate|dd|touch|chmod|python3?|py|node|perl|ruby|mkfs[.a-z0-9]*|format|format-volume|diskpart|clear-disk|initialize-disk|remove-partition|shutdown|stop-computer|restart-computer|terraform|helm|kubectl|az|gh|glab|dotnet|ng|npx|sqlcmd|psql|mysql|sqlite3|invoke-sqlcmd|osql|curl|wget|invoke-webrequest|iwr|invoke-restmethod|irm|https?|npm|pnpm|yarn|powershell|pwsh|bash|sh|cmd)([^a-z]|$)|>' || exit 0
 CWD=$(json_field cwd); [ -n "$CWD" ] || CWD="$REPO"
 
 . "$HOOKDIR/aidlc-config.sh"
@@ -170,7 +170,7 @@ check_delete_targets() {  # check_delete_targets <what> <targets...>
 # ---------------------------------------------------------------- protected paths
 is_protected() {
   case "$(norm "$1")" in
-    */.claude/*|.claude/*|.claude|*/.claude|*/.githooks*|.githooks*|*.aaid-story|*azure-pipelines*.yml|*codeowners|*.gitattributes|*/.aidlc/*|.aidlc/*|*aidlc.yaml|*/.gemini/settings.json|.gemini/settings.json|*/.codex/*|.codex/*|*/.cursor/hooks.json|.cursor/hooks.json|*/.github/hooks/*|.github/hooks/*|*/.github/workflows/*|.github/workflows/*|*.gitlab-ci.yml|*/imark-aidlc/policy.yaml) return 0 ;;
+    */.claude/*|.claude/*|.claude|*/.claude|*/.githooks*|.githooks*|*.aaid-story|*azure-pipelines*.yml|*codeowners|*.gitattributes|*/.aidlc/*|.aidlc/*|*aidlc.yaml|*/.gemini/settings.json|.gemini/settings.json|*/.codex/*|.codex/*|*/.cursor/hooks.json|.cursor/hooks.json|*.mcp.json|*/.cursor/mcp.json|.cursor/mcp.json|*/.vscode/mcp.json|.vscode/mcp.json|*/.github/hooks/*|.github/hooks/*|*/.github/workflows/*|.github/workflows/*|*.gitlab-ci.yml|*/imark-aidlc/policy.yaml) return 0 ;;
   esac
   aidlc_is_protected_extra "$(printf '%s' "$1" | tr '\\' '/')" && return 0
   return 1
@@ -358,9 +358,22 @@ analyse() {
         case " $L" in
           *" repos delete"*|*" devops project delete"*|*" group delete"*|*" pipelines delete"*|*" sql db delete"*|*" sql server delete"*|*" storage account delete"*|*" storage container delete"*|*" webapp delete"*|*" keyvault delete"*|*" keyvault purge"*|*" aks delete"*)
             deny "az ... delete removes a repository, pipeline, database or other cloud resource." ;;
-          *" create"*|*" update"*|*" delete"*|*" set"*|*" purge"*|*" pr create"*) ask "az changes a real Azure / Azure DevOps resource." ;;
+          *" create"*|*" update"*|*" delete"*|*" set"*|*" purge"*|*" pr create"*|*" pipelines run "*|*" runs cancel"*|*"--http-method post"*|*"--http-method put"*|*"--http-method patch"*|*"--http-method delete"*) ask "az changes a real Azure / Azure DevOps resource." ;;
         esac ;;
-      gh) case " $L" in " repo delete"*) deny "gh repo delete deletes a repository." ;; esac ;;
+      gh|glab)
+        # Same rule as az: anything that changes the shared GitHub / GitLab project is the
+        # person's call, under their own account. Reads (view, list, status, diff) pass.
+        case " $L " in
+          *" repo delete "*|*" release delete "*|*" secret delete "*|*" variable delete "*)
+            deny "$verb ... delete removes a repository, release, secret or variable." ;;
+          *" pr create "*|*" pr merge "*|*" pr close "*|*" pr edit "*|*" pr review "*|*" pr comment "*|\
+          *" mr create "*|*" mr merge "*|*" mr close "*|*" mr update "*|*" mr approve "*|*" mr note "*|\
+          *" issue create "*|*" issue close "*|*" issue edit "*|*" issue update "*|*" issue delete "*|*" issue comment "*|*" issue note "*|\
+          *" release create "*|*" repo create "*|*" repo edit "*|*" repo archive "*|*" repo fork "*|\
+          *" workflow run "*|*" run rerun "*|*" run cancel "*|*" ci run "*|*" ci retry "*|*" ci cancel "*|*" secret set "*|*" variable set "*|*" label create "*|\
+          *" -x post "*|*" -x put "*|*" -x patch "*|*" -x delete "*|*" --method post "*|*" --method put "*|*" --method patch "*|*" --method delete "*)
+            ask "$verb changes the shared repository, pull/merge requests or issues. Confirm it is wanted, under your own account." ;;
+        esac ;;
       dotnet)
         case " $L" in
           *"ef database drop"*) deny "dotnet ef database drop deletes a database." ;;

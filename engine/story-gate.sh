@@ -63,10 +63,10 @@ hard_deny() {
 # disable every gate in this directory. A person edits them by hand and gets them reviewed;
 # CODEOWNERS on these paths makes that review mandatory.
 case "$FILE" in
-  */.claude/*|*/.githooks/*|*/.aaid-story|*/azure-pipelines*.yml|*/CODEOWNERS|*/.gitattributes|*/.aidlc/*|*/aidlc.yaml|*/.gemini/settings.json|*/.codex/*|*/.cursor/hooks.json|*/.github/hooks/*|*/.github/workflows/*|*/.gitlab-ci.yml|*/imark-aidlc/policy.yaml)
+  */.claude/*|*/.githooks/*|*/.aaid-story|*/azure-pipelines*.yml|*/CODEOWNERS|*/.gitattributes|*/.aidlc/*|*/aidlc.yaml|*/.gemini/settings.json|*/.codex/*|*/.cursor/hooks.json|*/.mcp.json|*/.cursor/mcp.json|*/.vscode/mcp.json|*/.github/mcp.json|*/.github/hooks/*|*/.github/workflows/*|*/.gitlab-ci.yml|*/imark-aidlc/policy.yaml)
     hard_deny "Blocked: $FILE is a guardrail file, and the agent may not change its own guardrails.
 
-Protected: every agent hook config (.claude/, .gemini/settings.json, .codex/, .cursor/hooks.json,
+Protected: every agent hook config (.claude/, .gemini/settings.json, .codex/, .cursor/hooks.json, MCP server configs (.mcp.json, .cursor/mcp.json),
 .github/hooks/), CI files (.github/workflows/, .gitlab-ci.yml), .githooks/, azure-pipelines*.yml, CODEOWNERS,
 .gitattributes, aidlc.yaml and .aidlc/ (this project's guardrail settings), and .aaid-story.
 
@@ -258,6 +258,26 @@ A description without criteria does not constrain the code - which is the whole 
 
 Add at least one, in the template's form:
   - **AC-1**: **Given** <context>, **When** <action>, **Then** <outcome>."
+fi
+
+# ---------------------------------------------------------------- ready gate (ready_gate: on)
+# Criteria that exist are not yet criteria anyone has checked. With the ready gate on, code waits
+# for the story's Readiness row to say `ready` - which /review-artifact sets only on a READY
+# verdict. Off by default: a project switches it on in aidlc.yaml once its BAs review stories.
+if [ "${AIDLC_READY_GATE:-off}" = on ]; then
+  READY=$(sed -n 's/^.*[*][*]Readiness[*][*][[:space:]]*|[[:space:]]*`\{0,1\}\([A-Za-z_-]*\).*$/\1/p' "$DESC" | head -1 | tr 'A-Z' 'a-z')
+  if [ "$READY" != ready ]; then
+    deny "Blocked by the ready gate: story $STORY is not reviewed as READY (Readiness: ${READY:-not set}).
+
+$DESC has acceptance criteria, but nobody has checked them yet. This project codes only against
+stories that passed review (aidlc.yaml ready_gate: on).
+
+How to proceed:
+  1. Run the review-artifact workflow on the story: it writes the review and, on a READY verdict,
+     sets the story's Readiness row to ready.
+  2. Fix any BLOCKER or MAJOR findings first; READY_WITH_FIXES is not ready.
+  3. For a build fix, hotfix or spike, a PERSON writes a dated .aaid-story exemption (see above)."
+  fi
 fi
 
 exit 0

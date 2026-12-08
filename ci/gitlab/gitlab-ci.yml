@@ -68,6 +68,25 @@ aidlc:trace:
   script:
     - sh .aidlc/hooks/trace-check.sh --branch --tests
 
+aidlc:design:
+  <<: *aidlc_mr
+  script:
+    - sh .aidlc/hooks/design-check.sh --diff "origin/${CI_MERGE_REQUEST_TARGET_BRANCH_NAME}"
+
+# The team's key as a MASKED, protected CI/CD variable (ANTHROPIC_API_KEY, OPENAI_API_KEY or
+# GEMINI_API_KEY) - never a person's. Needs Node for the reviewer CLI.
+aidlc:ai-review:
+  <<: *aidlc_mr
+  image: node:20-alpine
+  before_script:
+    - apk add --no-cache git bash coreutils >/dev/null
+    - git fetch --no-tags origin "$CI_MERGE_REQUEST_TARGET_BRANCH_NAME"
+  script:
+    - sh .aidlc/hooks/ai-review.sh --diff "origin/${CI_MERGE_REQUEST_TARGET_BRANCH_NAME}"
+  artifacts:
+    when: always
+    paths: [aidlc-ai-review.md]
+
 aidlc:guardrail-files:
   <<: *aidlc_mr
   script:
@@ -91,4 +110,5 @@ test:
   stage: test
   script:
     - |
-      {{TEST_CMD}}
+      {{CI_TEST_CMD}}
+    - sh .aidlc/hooks/coverage-check.sh

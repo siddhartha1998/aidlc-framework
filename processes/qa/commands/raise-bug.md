@@ -55,8 +55,11 @@ filled; section 5 (Investigation log) with anything already ruled out; sections 
 fix. If the bug was found while executing a test case, set that row's *Result* to `fail — <ID>` in
 the story's test plan.
 
-Create the tracker item only if the person confirms (`az boards work-item create --type Bug …` when
-`ado_org` is set, or the platform's equivalent) and record its id in **Tracker item**.
+Create the tracker item only if the person confirms, and record its id in **Tracker item**. Use
+the tracker's MCP tools when `connect` is `mcp` or `both` and they are in this session; otherwise
+the CLI: `az boards work-item create --type Bug …` (`tracker: azure`), `gh issue create --label bug …`
+(`github`), `glab issue create --label bug …` (`gitlab`). If the person is not signed in, tell them to
+run `aidlc connect`.
 
 ## Step 5 — Hand over
 

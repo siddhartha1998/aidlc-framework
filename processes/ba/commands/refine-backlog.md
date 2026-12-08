@@ -17,9 +17,10 @@ Read `aidlc.yaml`: `work_dir`, `templates_dir`, `planning_dir`, `id_regex`, `p1_
 `ado_org`, `ado_project`. Read the source: the epic, the PRD section (`FR-n` range), or the
 document named. List the existing story folders in `<work_dir>` so you do not duplicate one.
 
-If `ado_org` is set and the `az` command is available and signed in, read the epic and its
-existing children from Azure DevOps (`az boards query` / `az boards work-item show`). Otherwise
-work from the files. Do not guess what is in the tracker.
+If `tracker` is set and you can reach it (its MCP tools when `connect` is `mcp`/`both`, else
+`az boards query` / `az boards work-item show`, `gh issue list`, `glab issue list`), read the epic
+and its existing children from the board. Otherwise work from the files. Do not guess what is in
+the tracker.
 
 ## Step 2 — Slice the work
 
@@ -57,10 +58,10 @@ writing anything. When agreed:
   headlines leave out — leave them for `/write-story` with the person.
 - Ids: use tracker ids if the project uses them (ask for each, or create the items — next bullet);
   otherwise the project's typed ids.
-- **Tracker** — only if `ado_org` is set and the person says yes:
-  `az boards work-item create --org <ado_org> --project <ado_project> --type "User Story" --title "<title>" --description "<ask + link to story.md>"`
-  then link it to the epic as a child. Show the commands first; run them only on confirmation.
-  Record the returned ids in each story's **Tracker item** row.
+- **Tracker**: only if `tracker` is set and the person says yes, run the `sync-board` workflow
+  for these stories. It creates the work items (through the tracker's MCP tools or the CLI,
+  under the person's own sign-in), links them to the epic and requirement, and records each id
+  in the story's **Tracker item** row.
 
 ## Step 5 — Report
 

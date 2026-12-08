@@ -57,10 +57,10 @@ R="$T/poly"; newrepo "$R"; mkdir -p "$R/frontend" "$R/backend"
 echo '{}' > "$R/frontend/package.json"; echo '[project]' > "$R/backend/pyproject.toml"; add_all "$R"
 out=$(cs "$R" --list-stacks 2>&1)
 printf '%s' "$out" | grep -q '^node .*frontend' && printf '%s' "$out" | grep -q '^python .*backend' && ok || bad "detect polyglot" "$out"
-expect "polyglot confs" 0 "node.conf" cs "$R" --stack-confs
+expect "polyglot confs" 0 "node/stack.conf" cs "$R" --stack-confs
 
 R="$T/sh"; newrepo "$R"; echo 'echo hi' > "$R/run.sh"; add_all "$R"
-expect "fallback generic" 0 "generic.conf" cs "$R" --stack-confs
+expect "fallback generic" 0 "generic/stack.conf" cs "$R" --stack-confs
 
 R="$T/vend"; newrepo "$R"; mkdir -p "$R/.aidlc/stacks"; cp "$FW/stacks/go/stack.conf" "$R/.aidlc/stacks/go.conf"; echo '{}' > "$R/package.json"; add_all "$R"
 out=$(cs "$R" --stack-confs); case "$out" in *go.conf*node.conf*|*node.conf*) bad "vendored wins" "$out" ;; *go.conf*) ok ;; *) bad "vendored wins" "$out" ;; esac

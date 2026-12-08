@@ -27,6 +27,8 @@ Two rules hold for every agent:
 | **prompt** guard (intent + context) | block + context | block + context | block + context | block only (no context injection) | **none** (cannot block) |
 | **pre-edit** (story gate, protected files) | ✔ | ✔ | ✔ every file in the `apply_patch` | ✔ via `preToolUse` `Write` | ✔ `edit`/`create` |
 | **pre-shell** (destructive guard) | ✔ allow/ask/deny | ✔ ask → deny | ✔ ask → deny | ✔ allow/ask/deny | ✔ ask (CLI) / ask → deny (cloud) |
+| **pre-mcp** (board / repo MCP tools: reads pass, changes ask, deletes deny) | ✔ allow/ask/deny | ✔ deny; changes go to Gemini's own confirmation | ✔ deny; changes go to Codex's own approval | ✔ allow/ask/deny (`beforeMCPExecution`) | not registered (Copilot's own tool approval) |
+| MCP server config written by `init` (`connect: mcp` / `both`) | `.mcp.json` | `.gemini/settings.json` `mcpServers` | `.codex/config.toml` `[mcp_servers]` | `.cursor/mcp.json` | `.mcp.json` (CLI and VS Code) |
 | **post-edit** (security after edit) | ✔ feedback to the model | ✔ replaces the tool result with the finding | ✔ feedback | runs, but no feedback channel (the stop gate re-checks) | ✔ additional context |
 | **stop** (doc gate, quality gate) | ✔ keeps working | ✔ retry with reason | ✔ continuation prompt | ✔ `followup_message` | ✔ `decision: block` |
 | Trust step | none | approve fingerprinted hooks | trust the project + `/hooks` | none | cloud: file must be on the default branch |
@@ -41,6 +43,7 @@ Two rules hold for every agent:
 | `prompt` | intent-guard, prompt-gate | `UserPromptSubmit` | `BeforeAgent` | `UserPromptSubmit` | `beforeSubmitPrompt` | not registered |
 | `pre-edit` | story-gate (per file; protected files) | `PreToolUse` `Edit\|Write\|MultiEdit\|NotebookEdit` | `BeforeTool` `write_file\|replace` | `PreToolUse` `^apply_patch$` | `preToolUse` `Write` | `preToolUse` `edit\|create` |
 | `pre-shell` | bash-guard | `PreToolUse` `Bash\|PowerShell` | `BeforeTool` `run_shell_command` | `PreToolUse` `^Bash$` | `beforeShellExecution` | `preToolUse` `bash\|powershell` |
+| `pre-mcp` | MCP tool check (built in): get/list/search pass, create/update/merge/run ask, delete deny | `PreToolUse` `mcp__.*` | `BeforeTool` `mcp_.*` | `PreToolUse` `^mcp__.*` | `beforeMCPExecution` | not registered |
 | `post-edit` | edit log, security-check | `PostToolUse` (edit tools) | `AfterTool` `write_file\|replace` | `PostToolUse` `^apply_patch$` | `afterFileEdit` | `postToolUse` `edit\|create` |
 | `stop` | doc-stop-gate, quality-gate | `Stop` | `AfterAgent` | `Stop` | `stop` | `agentStop` |
 
@@ -147,6 +150,13 @@ Hook contracts were taken from each vendor's documentation (checked 2026-12):
 - OpenAI Codex hooks: https://developers.openai.com/codex/hooks
 - Cursor hooks: https://docs.grok.com/build/agents-window/hooks (redirected from cursor.com/docs/agent/hooks)
 - GitHub Copilot hooks reference: https://docs.github.com/en/copilot/reference/hooks-reference
+
+MCP servers and their sign-in (checked 2026-12):
+- Azure DevOps MCP server (local, `npx @azure-devops/mcp`): https://github.com/microsoft/azure-devops-mcp
+- Azure DevOps remote MCP server (Entra-only orgs; Claude Code and Cursor need an app
+  registration, Codex unsupported, so not the default): https://learn.microsoft.com/azure/devops/mcp-server/remote-mcp-server
+- GitHub MCP server (hosted): https://docs.github.com/en/copilot/how-tos/provide-context/use-mcp-in-your-ide/set-up-the-github-mcp-server
+- GitLab MCP server (built in, `/api/v4/mcp`): https://docs.gitlab.com/user/model_context_protocol/mcp_server/
 
 Vendors change these formats. When an agent updates, re-check its page and run
 `sh tests/run-all.sh`. The dispatcher tests pin the payload shapes we rely on.

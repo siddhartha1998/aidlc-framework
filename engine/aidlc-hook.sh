@@ -2,7 +2,7 @@
 # aidlc-hook.sh <agent> <event> — the ONE entry point every AI coding agent calls.
 #
 #   agent: claude | gemini | codex | cursor | copilot
-#   event: prompt | pre-edit | pre-shell | post-edit | stop
+#   event: prompt | pre-edit | pre-shell | pre-mcp | post-edit | stop
 #
 # It translates the agent's hook payload into the canonical (Claude-Code-shaped) JSON the
 # guardrail scripts were built and tested against, runs the guardrails this project switched on
@@ -102,7 +102,7 @@ eval "$(printf '%s' "$RAW" | awk -v ev="$EVENT" '
     # cat, grep - is answered without starting another process. DESTR: the prompt contains a
     # deleting verb, the only prompts the intent guard can refuse.
     lc = tolower(command)
-    risky = (lc ~ /(^|[^a-z])(rm|rd|rmdir|del|erase|ri|remove-item|find|git|tee|sed|cp|mv|copy|move|ren|rename-item|move-item|copy-item|set-content|add-content|out-file|new-item|ni|sc|ac|install|ln|truncate|dd|touch|chmod|python3?|py|node|perl|ruby|mkfs[.a-z0-9]*|format|format-volume|diskpart|clear-disk|initialize-disk|remove-partition|shutdown|stop-computer|restart-computer|terraform|helm|kubectl|az|gh|sqlcmd|psql|mysql|sqlite3|invoke-sqlcmd|osql|curl|wget|invoke-webrequest|iwr|invoke-restmethod|irm|https?|powershell|pwsh|bash|sh|cmd)([^a-z]|$)/ || lc ~ />/) ? 1 : 0
+    risky = (lc ~ /(^|[^a-z])(rm|rd|rmdir|del|erase|ri|remove-item|find|git|tee|sed|cp|mv|copy|move|ren|rename-item|move-item|copy-item|set-content|add-content|out-file|new-item|ni|sc|ac|install|ln|truncate|dd|touch|chmod|python3?|py|node|perl|ruby|mkfs[.a-z0-9]*|format|format-volume|diskpart|clear-disk|initialize-disk|remove-partition|shutdown|stop-computer|restart-computer|terraform|helm|kubectl|az|gh|glab|sqlcmd|psql|mysql|sqlite3|invoke-sqlcmd|osql|curl|wget|invoke-webrequest|iwr|invoke-restmethod|irm|https?|powershell|pwsh|bash|sh|cmd)([^a-z]|$)/ || lc ~ />/) ? 1 : 0
     # Build tools only matter for the sub-commands bash-guard.sh acts on: dotnet ef / new,
     # (p)npm/yarn publish, ng / npx generate. dotnet build, npm test, ng serve stay fast.
     if (lc ~ /(^|[^a-z])dotnet[ \t]+(ef|new)([^a-z]|$)/ || lc ~ /(^|[^a-z])(npm|pnpm|yarn)[ \t]+(un)?publish/ || lc ~ /(^|[^a-z])(ng|npx)[ \t].*(generate|[ \t]g[ \t])/) risky = 1
@@ -111,6 +111,18 @@ eval "$(printf '%s' "$RAW" | awk -v ev="$EVENT" '
       if (lc ~ /^[ \t]*git[ \t]+(status|diff|log|show|blame|rev-parse|ls-files|ls-tree|describe|shortlog|grep|fetch|cat-file|reflog|whatchanged|config[ \t]+--get|branch[ \t]*$|branch[ \t]+(-a|-r|-v|-vv|--list|--show-current))([ \t]|$)/) risky = 0
       else if (lc ~ /^[ \t]*find[ \t]/ && lc !~ /-(delete|exec|execdir|ok|okdir|fprint)/) risky = 0
       else if (lc ~ /^[ \t]*sed[ \t]/ && lc !~ /(^|[ \t])(-i|--in-place)/) risky = 0
+    }
+    # MCP tool calls (tracker and repository servers): decided by the verb in the tool name.
+    # Claude/Codex send mcp__server__tool, Gemini mcp_server_tool, Cursor the bare tool name.
+    if (ev == "pre-mcp") {
+      t = tolower(tool); sub(/^mcp:/, "", t)
+      if (t ~ /^mcp__/) { sub(/^mcp__/, "", t); sub(/^.*__/, "", t) } else if (t ~ /^mcp_/) sub(/^mcp_[^_]*_/, "", t)
+      w = "_" t "_"; gsub(/[^a-z0-9]+/, "_", w)
+      if (w ~ /_(delete|remove|destroy|purge|drop|wipe)_/) mcpv = "deny"
+      else if (w ~ /_(create|update|add|edit|set|merge|push|run|queue|trigger|close|reopen|approve|assign|link|unlink|comment|reply|post|put|patch|write|upload|move|transfer|fork|archive|lock|unlock|resolve|complete|abandon|vote|publish|rerun|cancel|retry|enable|disable|rename|import|execute|invoke|send|start|stop|restore|revert|label|tag|batch|mark|request|dismiss|submit)_/) mcpv = "ask"
+      else if (w ~ /_(get|list|search|read|show|query|find|view|download|fetch|describe|count|me)_/) mcpv = "allow"
+      else mcpv = "ask"
+      print "MCPV=" mcpv
     }
     destr = (tolower(prompt) ~ /(delete|remove|wipe|erase|destroy|nuke|purge|trash|get rid of|blow away|clear out|clean out|drop|rm -|reset|force|truncate|format)/) ? 1 : 0
     print "RISKY=" risky; print "DESTR=" destr
@@ -147,6 +159,7 @@ EDITS="$GITDIR/aaid-edits"
 FAST=""
 case "$EVENT" in
   pre-shell) [ "$RISKY" = 1 ] || FAST=1 ;;                       # build, test, ls, cat, grep ...
+  pre-mcp)   [ "${MCPV:-ask}" = allow ] && FAST=1 ;;             # get / list / search tools
   stop)      # Nothing edited this session, or nothing since the last clean stop.
              if [ ! -f "$EDITS/$SID.txt" ]; then FAST=1
              elif [ -f "$EDITS/$SID.stopok" ]; then FAST=1; fi ;;   # removed by every new edit
@@ -195,7 +208,7 @@ NL='
 # project's source extensions, and the config-like files a secret can hide in.
 is_protected() {
   case "$1" in
-    */.claude/*|*/.githooks/*|*/.aaid-story|*/azure-pipelines*.yml|*/CODEOWNERS|*/.gitattributes|*/.aidlc/*|*/aidlc.yaml|*/.gemini/settings.json|*/.codex/*|*/.cursor/hooks.json|*/.github/hooks/*|*/.github/workflows/*|*/.gitlab-ci.yml|*/imark-aidlc/policy.yaml) return 0 ;;
+    */.claude/*|*/.githooks/*|*/.aaid-story|*/azure-pipelines*.yml|*/CODEOWNERS|*/.gitattributes|*/.aidlc/*|*/aidlc.yaml|*/.gemini/settings.json|*/.codex/*|*/.cursor/hooks.json|*/.mcp.json|*/.cursor/mcp.json|*/.vscode/mcp.json|*/.github/mcp.json|*/.github/hooks/*|*/.github/workflows/*|*/.gitlab-ci.yml|*/imark-aidlc/policy.yaml) return 0 ;;
   esac
   aidlc_is_protected_extra "$1"
 }
@@ -258,6 +271,14 @@ dispatch() {
     pre-shell)
       canon_for ""
       aidlc_guard_on guard_destructive && run bash-guard.sh "$CANON" ;;
+    pre-mcp)
+      # Same rule as the cloud CLIs in bash-guard.sh: changes to the shared tracker or repository
+      # are the person's call (under their own account); deletions are done by a person.
+      aidlc_guard_on guard_destructive || return 0
+      case "${MCPV:-ask}" in
+        deny) DENY="[aidlc] $TOOL deletes something on the shared tracker or repository. A person does deletions, in the tool itself." ;;
+        ask)  ASK="[aidlc] $TOOL changes the shared tracker or repository (work items, pull requests, branches, pipelines). Confirm it is wanted: it runs under your own account." ;;
+      esac ;;
     post-edit)
       _ifs=$IFS; IFS=$NL
       for f in $FILES; do

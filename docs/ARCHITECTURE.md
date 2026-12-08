@@ -51,6 +51,9 @@ doc-stop-gate.sh quality-gate.sh  event: stop
 code-standard.sh                  format/lint per stack: used by quality-gate, pre-commit, CI
 security-check.sh                 also: --staged (pre-commit), --diff <ref> (CI), --files ...
 trace-check.sh                    AC → TC → test code (QA, CI)
+design-check.sh                   CI: a change to high_risk_paths adds or cites an ADR / threat model
+coverage-check.sh                 CI: line coverage from Cobertura / LCOV / JaCoCo / Go reports >= coverage_min
+ai-review.sh                      CI: the code-reviewer agent, headless and read-only, on the PR diff
 doc-check.sh                      on-demand: which changed features still owe a document
 aidlc-org-hook.sh                 org-wide (machine-level) hook launcher; steps aside where a project has its own hooks
 ```
@@ -116,6 +119,7 @@ never change a decision):
 |---|---|
 | Any hook | the payload is parsed in **one** `awk` pass; `aidlc.yaml` (all layers) in one more; guardrail scripts started by the dispatcher reuse that parse (`aidlc_export`) |
 | `pre-shell`, a command no guard acts on (`dotnet build`, `npm test`, `ls`, `git status`, `find` without `-delete`, `sed` without `-i`) | answered inside the parse: no config read, no guardrail process |
+| `pre-mcp` of a read tool (`get_*`, `list_*`, `search_*`) | answered inside the parse: the tool name decides; create/update/merge/run ask, delete is refused |
 | `pre-edit` of a non-source, non-protected file (docs, images, notes) | allowed without starting the story gate |
 | `post-edit` | the edit log is appended in-process; the security check runs only on source and config-like files (everything is still scanned at commit and in CI) |
 | `prompt` | the intent guard runs only when the prompt contains a deleting verb; the prompt reminder is cached until the branch, a story, the edit log or 10 minutes change |
@@ -139,6 +143,12 @@ Every guardrail can be turned on or off per project in `aidlc.yaml` (the wizard 
 | `hook_pre_commit` | pre-commit: code + security standard (fixed point 3) | git | on |
 | `hook_commit_msg` | commit-msg: Conventional Commits + work-item id | git | on |
 | `ci_provider` | CI checks (fixed point 4): `azure` \| `github` \| `gitlab` \| `none` | CI | detected |
+| `ready_gate` | code only for a story whose Readiness is `ready` (a READY review verdict) | pre-edit, pre-shell writes | off when missing |
+| `design_mode` · `coverage_mode` · `ai_review` | the CI add-ons: design check, coverage floor, AI review (`off` \| `warn` \| `enforce`) | CI | off when missing |
+
+The add-ons are **off when their key is missing**, unlike the guardrails above: a guardrail key
+missing from an older `aidlc.yaml` must never switch protection off, and a new gate must never
+switch itself on in a project that has not chosen it.
 
 The platform team can lock guardrails on org-wide: the `env` block of managed settings (or the
 CI/agent environment) sets `AIDLC_LOCKED_GUARDS="guard_destructive guard_protected guard_security_edit"`,
@@ -230,7 +240,8 @@ copies them to `.aidlc/workflows/` and generates per-agent wrappers that say onl
 |---|---|
 | `aidlc-core` | `aidlc` (what do I run next), `remember`, `review-artifact` |
 | `aidlc-ba` | `import-sources`, `write-brd`, `write-prd`, `write-story`, `refine-backlog`, `requirements-from-code` |
-| `aidlc-dev` | `start-work`, `implement`, `debug`, `explain-change`, `document-change`, `story-complete`, `create-pr`, `write-adr`, `threat-model` |
+| `aidlc-dev` | `start-work`, `implement`, `debug`, `explain-change`, `document-change`, `story-complete`, `create-pr`, `fix-build` |
+| `aidlc-arch` | `write-design`, `review-design`, `tech-stack-decision`, `write-adr`, `threat-model` (+ the `architecture-reviewer` agent) |
 | `aidlc-qa` | `test-plan`, `automate-tests`, `trace-check`, `raise-bug`, `qa-signoff` |
 | `aidlc-pm` | `sprint-plan`, `standup`, `sprint-review`, `status-report` |
 | `aidlc-ops` | `release-plan`, `go-live-check`, `incident` |

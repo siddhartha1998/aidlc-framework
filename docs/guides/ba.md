@@ -140,6 +140,11 @@ do.
   `BR-n` covered by an `FR-n`, every requirement sourced, every Must `FR-n` in the backlog.
 - `refine-backlog` breaks an epic into stories, splits anything too big to finish in a sprint,
   proposes points and priority, and flags stories that fail the Definition of Ready.
+- `sync-board` puts the ready stories on the team's board (Azure Boards, GitHub or GitLab
+  Issues), with their acceptance criteria and their `FR-n` / `BR-n` as tags, links each to its
+  epic, and writes the work-item id back into the story. Run it again at any time: `sync-board
+  check` lists where the board and the files disagree. It runs under your own account, so run
+  `aidlc connect` once on your PC first.
 - On an existing system, `requirements-from-code` reverse-engineers a baseline from the code.
   Correct it; don't trust it. Its value is giving new stories something to trace to.
 

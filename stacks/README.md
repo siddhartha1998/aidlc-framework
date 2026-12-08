@@ -18,6 +18,7 @@ inside a value is part of the value (regexes and shell snippets need it).
 | `extensions` | yes | source extensions, no dots |
 | `test_globs` | no | path globs (repo-relative, `*` crosses `/`) that identify test code — used by `trace-check.sh` |
 | `build_cmd` / `test_cmd` | no | the project's build and test (CI placeholder `{{BUILD_CMD}}` / `{{TEST_CMD}}`) |
+| `coverage_cmd` | no | the tests with a coverage report (Cobertura, LCOV, JaCoCo or a Go profile) for the coverage gate; CI runs it instead of `test_cmd` when `coverage_mode` is not `off` |
 | `format_check` | no | exits non-zero when files are not formatted; `{files}` = the changed files |
 | `format_fix` | no | rewrites the files |
 | `lint_cmd` | no | exits non-zero on lint errors; `{files}` optional (without it the command runs once for the stack root) |

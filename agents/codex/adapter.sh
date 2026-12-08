@@ -4,6 +4,7 @@
 aidlc_answer() {
   if [ -n "$DENY" ]; then
     printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"%s"}}\n' "$(E "$DENY")"
+  elif [ -n "$ASK" ] && [ "$EVENT" = pre-mcp ]; then :   # MCP change: Codex's own tool approval asks the person
   elif [ -n "$ASK" ]; then
     printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"%s"}}\n' "$(E "$ASK_AS_DENY")"
   elif [ -n "$BLOCK" ]; then

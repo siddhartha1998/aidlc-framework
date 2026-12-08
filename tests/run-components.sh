@@ -99,9 +99,9 @@ if git sparse-checkout -h 2>&1 | grep -q 'usage: git sparse-checkout'; then
   SRC="$T/fw-src"; mkdir -p "$SRC"
   (cd "$FW" && tar -cf - --exclude=.git --exclude=tests . ) | (cd "$SRC" && tar -xf -)
   git -C "$SRC" init -q; git -C "$SRC" add -A 2>/dev/null
-  git -C "$SRC" -c user.email=t@example.com -c user.name=t commit -qm fw; git -C "$SRC" tag v0.3.0
+  git -C "$SRC" -c user.email=t@example.com -c user.name=t commit -qm fw; git -C "$SRC" tag v0.4.0
   HOME_DIR="$T/home"
-  AIDLC_REPO="file://$SRC" AIDLC_REF=v0.3.0 AIDLC_HOME="$HOME_DIR" sh "$FW/install.sh" >/dev/null 2>&1
+  AIDLC_REPO="file://$SRC" AIDLC_REF=v0.4.0 AIDLC_HOME="$HOME_DIR" sh "$FW/install.sh" >/dev/null 2>&1
   has   "install: CLI"                     "$HOME_DIR/bin/aidlc"
   has   "install: engine"                  "$HOME_DIR/engine/aidlc-hook.sh"
   has   "install: stack index"             "$HOME_DIR/stacks/index.txt"

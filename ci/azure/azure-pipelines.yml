@@ -74,6 +74,27 @@ steps:
 
   - script: |
       TARGET="${SYSTEM_PULLREQUEST_TARGETBRANCH#refs/heads/}"
+      sh .aidlc/hooks/design-check.sh --diff "origin/$TARGET"
+    displayName: 'AIDLC: high-risk changes have an ADR or threat model (design_mode in aidlc.yaml)'
+    condition: eq(variables['Build.Reason'], 'PullRequest')
+    env:
+      BUILD_SOURCEBRANCH: $(System.PullRequest.SourceBranch)
+
+  # The team's key as a SECRET pipeline variable (ANTHROPIC_API_KEY, OPENAI_API_KEY or
+  # GEMINI_API_KEY) - never a person's. Secret variables reach a script only through env: below.
+  - script: |
+      TARGET="${SYSTEM_PULLREQUEST_TARGETBRANCH#refs/heads/}"
+      sh .aidlc/hooks/ai-review.sh --diff "origin/$TARGET"
+    displayName: 'AIDLC: AI code review, BLOCKER findings fail (ai_review in aidlc.yaml)'
+    condition: eq(variables['Build.Reason'], 'PullRequest')
+    env:
+      BUILD_SOURCEBRANCH: $(System.PullRequest.SourceBranch)
+      ANTHROPIC_API_KEY: $(ANTHROPIC_API_KEY)
+      OPENAI_API_KEY: $(OPENAI_API_KEY)
+      GEMINI_API_KEY: $(GEMINI_API_KEY)
+
+  - script: |
+      TARGET="${SYSTEM_PULLREQUEST_TARGETBRANCH#refs/heads/}"
       CHANGED=$(git diff --name-only "origin/${TARGET}...HEAD")
       G=$(printf '%s\n' "$CHANGED" | grep -E '^(\.aidlc/|aidlc\.yaml$|\.githooks/|\.claude/|\.gemini/|\.codex/|\.cursor/|\.github/hooks/|\.github/workflows/|azure-pipelines.*\.yml$|\.gitlab-ci\.yml$|CODEOWNERS$)' || true)
       if [ -n "$G" ]; then
@@ -95,5 +116,8 @@ steps:
 
   - script: |
       set -e
-      {{TEST_CMD}}
+      {{CI_TEST_CMD}}
     displayName: 'Test'
+
+  - script: sh .aidlc/hooks/coverage-check.sh
+    displayName: 'AIDLC: line-coverage floor (coverage_mode, coverage_min in aidlc.yaml)'

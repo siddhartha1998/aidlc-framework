@@ -30,7 +30,8 @@ The exact commands, paths and thresholds live in `aidlc.yaml`. Read it rather th
 2. **Tag every test with what it proves:** `<ID>:AC-n` or `<ID>:TC-n`, in the test name,
    attribute or comment.
 3. **Do not edit the guardrails:** `.aidlc/`, `aidlc.yaml`, `.githooks/`, agent hook configs
-   (`.claude/`, `.gemini/`, `.codex/`, `.cursor/`, `.github/hooks/`), CI pipeline files,
+   (`.claude/`, `.gemini/`, `.codex/`, `.cursor/`, `.github/hooks/`), MCP server configs
+   (`.mcp.json`, `.cursor/mcp.json`), CI pipeline files,
    `CODEOWNERS`, `.aaid-story`. If one needs changing, tell the person what to change and why.
 4. **Never read or print secrets:** `.env*`, key files, `secrets.json`, connection strings with
    passwords. Never put production data, card numbers or customer PII in code, tests or logs.
@@ -65,16 +66,26 @@ The exact commands, paths and thresholds live in `aidlc.yaml`. Read it rather th
 ## How work flows
 
 ```
-BA: import-sources → write-brd → write-prd → refine-backlog → write-story  (review-artifact each, until READY)
+BA: import-sources → write-brd → write-prd → refine-backlog → write-story → sync-board  (review-artifact each, until READY)
 QA: test-plan (from the same criteria)                     ┐
 Dev: start-work → implement → explain-change → [the developer reviews the diff] ┘
      → document-change → story-complete → create-pr
 QA: automate-tests → trace-check → qa-signoff
 Ops: release-plan → go-live-check        PM: sprint-plan · standup · sprint-review
+Architect: write-design → review-design; tech-stack-decision · write-adr · threat-model (high_risk_paths)
+Red pipeline: fix-build (never weaken a test, a gate or the pipeline to make it green)
 ```
 
 The developer signs the PR. After `explain-change`, **stop and hand over**: the person reads the
 diff before anything moves on. Never fill in the *Developer review* field yourself.
+
+## Board and repository (pull requests, work items)
+
+`tracker` and `connect` in `aidlc.yaml` say where work items and PRs live and how to reach them.
+With `connect: mcp` or `both`, use the tracker's MCP tools when this session has them; otherwise
+the CLI (`az repos` / `az boards`, `gh`, `glab`). Everything runs under the person's own sign-in.
+If it is missing, tell them to run `aidlc connect`. Never ask for, print or store a token. Show
+what you will create or change and get a yes first. Never delete or close anything on the board.
 
 ## Running a workflow
 

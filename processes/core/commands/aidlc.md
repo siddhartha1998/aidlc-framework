@@ -26,8 +26,8 @@ The argument (or the person's message) is one of three things:
 1. **A work-item id** (it matches `id_regex`) → go to step 4.
 2. **A role and an intent** ("I'm QA and the sprint starts tomorrow") → go to step 3.
 3. **Nothing** → ask two questions, and only these two:
-   - Which role are you working as today? (BA / Product Owner, Tech Lead, Developer, QA,
-     PM / Scrum Master, Release / Ops)
+   - Which role are you working as today? (BA / Product Owner, Architect, Tech Lead, Developer,
+     QA, PM / Scrum Master, Release / Ops)
    - What are you about to do, or what just happened?
 
 ## Step 3 — Role and intent → the next command
@@ -41,9 +41,16 @@ Answer from this table. Name **one** next command and why, then at most two that
 | BA | new initiative, product or feature area | `/import-sources` (attachments), `/write-brd`, `/review-artifact`, `/write-prd`, `/review-artifact` |
 | BA | an approved PRD, no stories yet | `/refine-backlog` |
 | BA | one story to write | `/write-story` |
+| BA | ready stories, not yet on the board | `/sync-board` (creates the work items, linked to their `FR-n`) |
+| anyone | first time on this PC, or "not signed in" | `aidlc connect` (your own account for git and the tracker) |
 | anyone | a document needs a second opinion | `/review-artifact <path>` |
-| Tech Lead | a decision that is hard to reverse | `/write-adr` |
-| Tech Lead | scope touches `high_risk_paths`, payments, auth, PII | `/threat-model` |
+| Architect | a story or epic needs a technical design | `/write-design <ID>` → `/review-design` |
+| Architect | choosing a framework, library, database or service | `/tech-stack-decision` |
+| Architect / Tech Lead | a decision that is hard to reverse | `/write-adr` |
+| Architect / Tech Lead | scope touches `high_risk_paths`, payments, auth, PII | `/threat-model` |
+| Architect | a PR drifts from the design, or touches `high_risk_paths` | `/review-design <PR>` |
+| Developer | the pipeline is red | `/fix-build` |
+| PM / Tech Lead | how are we doing? numbers for a retro or status report | `aidlc metrics --board` |
 | QA | stories are ready, sprint is coming | `/test-plan <ID>` for each |
 | PM | sprint planning | `/sprint-plan` |
 | PM | daily | `/standup` |
@@ -72,7 +79,8 @@ Read `<work_dir>/<ID>/` (story.md or bug.md or research.md, test-plan.md, review
 3. edge cases cover empty data, permission denied, concurrency, upstream failure
 4. out of scope not empty
 5. dependencies and open decisions named
-6. review verdict READY (or READY_WITH_FIXES with fixes resolved) — from review.md
+6. review verdict READY (or READY_WITH_FIXES with fixes resolved) — from review.md; with
+   `ready_gate: on`, the story's Readiness row must say `ready` before the agent may code
 7. traces to an `FR-n` (PRD) or says why not
 8. QA has read the criteria — test-plan.md exists
 

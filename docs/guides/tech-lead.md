@@ -1,5 +1,8 @@
 # Tech lead guide — onboarding, design, high-risk review, rollout
 
+Design workflows (write-design, review-design, tech-stack-decision, write-adr, threat-model) are
+covered in the [architect guide](architect.md); this guide covers the rest.
+
 **Audience: tech leads and architects.** You own the *how*: the architecture, the decisions and
 why they were made, the threat model, review of high-risk changes, and the health of the AI
 setup itself. That means the context the agents read, the memory they learn from, and how

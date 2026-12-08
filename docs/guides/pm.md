@@ -93,6 +93,12 @@ At the end of the sprint it produces:
 | Trace gaps at merge | CI trace-check output | are criteria actually tested? |
 | Exemptions used (`.aaid-story`) | audit log | is the escape hatch becoming the norm? |
 
+`aidlc metrics [repo] --days 14 --board` gives the git and guardrail side of this table in one
+Markdown report: commits naming a work item, AI-co-authored commits, fix share, lead time from
+first commit to merge, guardrail events by kind (from the audit log of the clone it runs in),
+story readiness and test-plan coverage, and with `--board` the tracker's closed items, merged
+PRs and open bugs (under your own sign-in, `aidlc connect`).
+
 - **Retrospective prompts**: what helped, what got in the way, and which gate fired and why.
   It asks rather than answers. The team owns the retro.
 - **Actions**: each with an owner and a due date, carried into the next sprint plan. Lessons

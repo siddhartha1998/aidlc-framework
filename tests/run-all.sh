@@ -48,6 +48,12 @@ run sh "$FW/tests/run-policy.sh" "$FW"
 section "components: only what a project chose; lightweight install fetches on demand"
 run sh "$FW/tests/run-components.sh" "$FW"
 
+section "board and repository: tracker, MCP configs, MCP tool guard, aidlc connect"
+run sh "$FW/tests/run-connect.sh" "$FW"
+
+section "enforcement add-ons + architect role: ready gate, design check, coverage, AI review, metrics"
+run sh "$FW/tests/run-enforce.sh" "$FW"
+
 section "installer: single, monorepo, workspace; every agent; standards; doctor; sync; self-test"
 run sh "$FW/tests/run-init.sh" "$FW"
 

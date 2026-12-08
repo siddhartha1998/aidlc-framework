@@ -50,6 +50,12 @@ git remote get-url origin
 | `github.com` (or a GitHub Enterprise host) | GitHub | `gh` |
 | `gitlab` | GitLab | `glab` |
 
+**How to reach it** (`connect` in `aidlc.yaml`): with `mcp` or `both`, and the platform's MCP
+tools in this session (server `azure-devops`, `github` or `gitlab`), create the PR with them
+(`repo_create_pull_request`, `create_pull_request`, `create_merge_request`). Otherwise use the
+CLI. Either way it runs under the person's own sign-in. If neither is signed in, tell them to run
+`aidlc connect`; never ask for a token. The push itself is always `git push`.
+
 Check the CLI is installed and signed in before relying on it. **Target branch**: `default_branch`
 from `aidlc.yaml`, else detect it (`git symbolic-ref --short refs/remotes/origin/HEAD`). If it is
 ambiguous — repositories often have release or stable branches as well — ask. A feature targeted

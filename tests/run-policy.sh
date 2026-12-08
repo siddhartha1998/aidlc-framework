@@ -40,7 +40,7 @@ want "plain repo: org hook denies force push" '"permissionDecision":"deny"' \
   "$(printf '%s' "$FORCE" | CLAUDE_PROJECT_DIR="$P" sh "$H/aidlc-org-hook.sh" claude pre-shell 2>&1)"
 # b) a project with its own hooks for this agent: the org hook steps aside (no double run)
 Q="$T/adopted"; mkdir -p "$Q/.aidlc/hooks"; git -C "$Q" init -q
-cp "$H"/*.sh "$Q/.aidlc/hooks/"; printf 'agents: claude cursor\nwork_dir: docs/work\n' > "$Q/aidlc.yaml"
+cp "$H"/*.sh "$Q/.aidlc/hooks/"; mkdir -p "$Q/.aidlc/hooks/adapters"; for a in claude cursor gemini; do cp "$FW/agents/$a/adapter.sh" "$Q/.aidlc/hooks/adapters/$a.sh"; done; printf 'agents: claude cursor\nwork_dir: docs/work\n' > "$Q/aidlc.yaml"
 want "adopted repo: org hook steps aside" EMPTY \
   "$(printf '%s' "$FORCE" | CLAUDE_PROJECT_DIR="$Q" sh "$H/aidlc-org-hook.sh" claude pre-shell 2>&1)"
 want "adopted repo, cursor: steps aside with valid JSON" '"permission":"allow"' \

@@ -1,6 +1,6 @@
 ---
 artifact: <path of the reviewed artifact>
-artifact_type: prd | story | adr | test-plan | threat-model | other
+artifact_type: prd | story | adr | design | test-plan | threat-model | other
 date: <YYYY-MM-DD>
 verdict: READY | READY_WITH_FIXES | NOT_READY
 blocker: 0

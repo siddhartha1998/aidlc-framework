@@ -4,6 +4,7 @@
 # back as a correction prompt.
 aidlc_answer() {
   if [ -n "$DENY" ]; then    printf '{"decision":"deny","reason":"%s"}\n' "$(E "$DENY")"
+  elif [ -n "$ASK" ] && [ "$EVENT" = pre-mcp ]; then :   # MCP change: Gemini's own confirmation (server not trusted) asks the person
   elif [ -n "$ASK" ]; then   printf '{"decision":"deny","reason":"%s"}\n' "$(E "$ASK_AS_DENY")"
   elif [ -n "$BLOCK" ]; then printf '{"decision":"deny","reason":"%s"}\n' "$(E "$BLOCK")"
   elif [ -n "$CTX" ]; then   printf '{"hookSpecificOutput":{"additionalContext":"%s"}}\n' "$(E "$CTX")"

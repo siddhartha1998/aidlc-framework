@@ -27,6 +27,15 @@ Loader: `.aidlc/hooks/aidlc-config.sh` (`aidlc_load`). Variables are exported as
 | `gate_mode` | `observe` · `warn` · `enforce` | `enforce` (`init` writes `observe` for an existing repo) | story-gate, bash-guard (story part), doc-stop-gate | **Process** gates only. `observe` logs to `.git/aidlc-audit.log`; `warn` asks the developer; `enforce` refuses. Protected-file and destructive-command guards always enforce. |
 | `security_mode` | `warn` · `enforce` | `enforce` | security-check (fixed points 1–2), quality-gate | `warn` reports findings without blocking the agent. Pre-commit and CI always enforce. |
 | `trace_mode` | `off` · `warn` · `enforce` | `warn` | trace-check, CI | AC → test case → test code. `enforce` fails the PR on any gap. |
+| `ready_gate` | `on` · `off` | `off` when missing (`init` writes `on` with the BA process) | story-gate | Code only for a story whose **Readiness** row is `ready`, which `/review-artifact` sets only on a READY verdict. Honours `gate_mode`. |
+| `design_mode` | `off` · `warn` · `enforce` | `off` when missing (`init`: `enforce` new, `warn` existing) | design-check, CI | A PR touching `high_risk_paths` must add an ADR or threat model, or name an existing ADR (`ADR-0007`) in a commit message or the branch's story, or have `threat-model.md` in the story folder. |
+| `coverage_mode` | `off` · `warn` · `enforce` | `off` when missing (`init`: `enforce` new, `warn` existing) | coverage-check, CI | Line coverage summed over every Cobertura, LCOV, JaCoCo and Go report the tests wrote. `enforce` also fails when no report exists. |
+| `coverage_min` | `0`–`100` | `80` | coverage-check | The line-coverage floor in percent. |
+| `ai_review` | `off` · `warn` · `enforce` | `off` when missing (`init` writes `warn`) | ai-review, CI | The `code-reviewer` agent runs headless on the PR diff and writes `aidlc-ai-review.md`; `enforce` fails on any BLOCKER finding, a missing key or an unreadable review. Needs the team's API key as a **secret** CI variable: `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` or `GEMINI_API_KEY`. |
+| `ai_review_agent` | `claude` · `codex` · `gemini` | `claude` | ai-review | The CLI the CI job installs and runs read-only (no shell, edits or web). |
+
+New add-ons are **off when their key is missing**, so `aidlc sync` never switches a new gate on in
+an existing project. Add the keys to `aidlc.yaml` (by PR) to adopt them.
 
 ## 2. Project identity
 
@@ -37,14 +46,17 @@ Loader: `.aidlc/hooks/aidlc-config.sh` (`aidlc_load`). Variables are exported as
 | `agents` | list | detected, else `claude` | `claude codex cursor` | `aidlc init` / `sync` / `doctor` (which hook configs to generate and check) |
 | `ci_provider` | `azure` · `github` · `gitlab` · `none` | detected | `azure` | `init` (pipeline template), `doctor` |
 | `default_branch` | string | detected from `origin/HEAD` | `main` | create-pr, CI, standards |
-| `ado_org` | URL | empty | `https://dev.azure.com/imarkdevops` | create-pr, sprint-plan, standup, status-report (`az boards` / `az repos`) |
-| `ado_project` | string | empty | `fewaTMSv3` | same |
+| `tracker` | `azure` · `github` · `gitlab` · `none` | detected from the `origin` remote | `azure` | where work items and PRs live: create-pr, sync-board, refine-backlog, raise-bug, `aidlc connect` |
+| `connect` | `cli` · `mcp` · `both` · `none` | `cli` | `both` | how agents reach the tracker. `mcp`/`both`: `init` writes the MCP server into each agent's project config, and the workflows prefer MCP tools. Each person signs in with their own account (`aidlc connect`) |
+| `ado_org` | URL | from an Azure DevOps remote | `https://dev.azure.com/imarkdevops` | create-pr, sync-board, sprint-plan, standup, status-report (`az boards` / `az repos`), the Azure DevOps MCP server |
+| `ado_project` | string | from an Azure DevOps remote | `fewaTMSv3` | same (`ado_mcp_project` for the MCP server) |
+| `gitlab_url` | URL | from a GitLab remote, else `https://gitlab.com` | `https://gitlab.example.com` | the GitLab MCP server (`<gitlab_url>/api/v4/mcp`) |
 | `structure` | `single` · `combined` | detected | `combined` | `init`, `doctor` |
 | `layout` | `single` · `monorepo` · `workspace` | detected | `workspace` | `init`, `doctor`, `sync` (workspace: every part is its own repo and is checked/synced too) |
 | `parts` | list of `folder=role` | detected | `backend=backend frontend=frontend` | `init`, `doctor`, `sync`, AGENTS.md parts table |
 | `part_role` | `backend` · `frontend` · `fullstack` | detected | `backend` | AGENTS.md, workflows (which kind of code this repo/part holds) |
 | `frameworks` | list | detected | `angular` | CODE-STANDARD sections, AGENTS.md |
-| `process_ba` · `process_qa` · `process_dev` · `process_pm` · `process_ops` | `on` · `off` | `on` | `process_pm: off` | `init` and `sync`: which workflows and templates are generated and vendored |
+| `process_ba` · `process_qa` · `process_dev` · `process_arch` · `process_pm` · `process_ops` | `on` · `off` | `on` (`process_arch` missing: same as `process_dev`) | `process_pm: off` | `init` and `sync`: which workflows and templates are generated and vendored |
 | `standard_git` · `standard_code` · `standard_security` | `on` · `off` | `on` | `standard_code: off` | `init` (which documents, hooks and configs are generated), `doctor` |
 
 ## 3. Where artifacts live
@@ -102,10 +114,15 @@ stacks' `.conf` values, then asks.
 |---|---|---|---|
 | `build_cmd` | `dotnet build` | `npm run build` | `python -m compileall -q .` |
 | `test_cmd` | `dotnet test` | `npm test` | `pytest` |
+| `coverage_cmd` | `dotnet test --collect:"XPlat Code Coverage"` | `npm test -- --coverage` | `pytest --cov --cov-report=xml` |
 | `e2e_cmd` | | `npx playwright test` | `pytest tests/e2e` |
 
 Formatting and linting are not set here: the quality gate, pre-commit and CI use the per-file `format_check` / `lint_cmd` from each stack's `.conf` through
 `code-standard.sh`, so only the changed files are checked.
+
+`coverage_cmd` is what CI's Test step runs when `coverage_mode` is not `off` (defaults come from
+each stack's `coverage_cmd`). Its report must be Cobertura XML, LCOV, JaCoCo XML or a Go cover
+profile: Angular (Karma) needs the `lcovonly` reporter, Vitest `--coverage.reporter=lcov`.
 
 ## 8. Guardrail switches
 
@@ -206,7 +223,7 @@ BLOCK@@*.cs@@@@LegacyCrypto\.@@Use the platform crypto service
 ## 11. A complete example
 
 ```yaml
-# aidlc.yaml - written by aidlc init 0.3.0. The agent cannot edit this file; change it by PR.
+# aidlc.yaml - written by aidlc init 0.4.0. The agent cannot edit this file; change it by PR.
 project_name: fewa-gateway
 stacks: dotnet node
 agents: claude codex cursor
@@ -218,6 +235,12 @@ ado_project: fewaTMSv3
 gate_mode: observe
 security_mode: enforce
 trace_mode: warn
+ready_gate: on
+design_mode: warn
+coverage_mode: warn
+coverage_min: 80
+ai_review: warn
+ai_review_agent: claude
 
 planning_root: .
 work_dir: docs/work
