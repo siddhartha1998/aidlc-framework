@@ -249,15 +249,55 @@ $CTX"
   return 0
 }
 
+# ---- roles: what this person may have the agent change (aidlc.yaml role_mode; aidlc join)
+role_refuse() {  # role_refuse : DENY (enforce) or ASK (warn) with the role message
+  aidlc_role_msg
+  if [ "$AIDLC_ROLE_MODE" = enforce ]; then DENY=$AIDLC_ROLE_MSG; aidlc_audit "deny-role: $AIDLC_ROLE: $AIDLC_ROLE_WHY"
+  else ASK="[aidlc warn mode - roles are being adopted; approve to proceed]
+$AIDLC_ROLE_MSG"; fi
+}
+role_prompt() {  # the workflow named in the prompt must be one this role runs
+  _w=$PROMPT; _n=""
+  while :; do case "$_w" in [" 	
+"]*) _w=${_w#?} ;; *) break ;; esac; done
+  case "$_w" in
+    /*) _n=${_w#/}; _n=${_n%%[" 	
+"]*}; _n=${_n#aidlc:} ;;
+    *[Ww]orkflow*) _n=$(printf '%s' "$_w" | sed -n 's/.*[Rr]un the \([A-Za-z0-9-]*\) workflow.*/\1/p' | head -1) ;;
+  esac
+  aidlc_role "$PROJECT"; aidlc_role_scope
+  append CTX "[aidlc role] Your role on this PC: $AIDLC_ROLE_SCOPE.${AIDLC_ROLE_NOTE:+ $AIDLC_ROLE_NOTE}"
+  [ -n "$_n" ] && [ -f "$PROJECT/.aidlc/workflows/$_n.md" ] || return 0
+  _lab=""; _i=0
+  while IFS= read -r _l && [ $_i -lt 12 ]; do _i=$((_i+1))
+    case "$_l" in role:*) _lab=${_l#role:}; _lab=${_lab# }; case "$_lab" in *[[:cntrl:]]) _lab=${_lab%?} ;; esac; break ;; esac
+  done < "$PROJECT/.aidlc/workflows/$_n.md"
+  aidlc_role_cmd_allows "$AIDLC_ROLE" "$_lab" && return 0
+  _m="[aidlc role] $_n is a workflow for the $([ "$_lab" = arch ] && echo architect || echo "$_lab") role, and your role on this PC is $AIDLC_ROLE. Ask someone in that role to run it, or, if you hold it, choose it: aidlc role <role>.${AIDLC_ROLE_NOTE:+
+$AIDLC_ROLE_NOTE}"
+  if [ "$AIDLC_ROLE_MODE" = enforce ]; then BLOCK=$_m; aidlc_audit "block-role: $AIDLC_ROLE ran $_n"
+  else append CTX "$_m (warn mode: say this to the person before you start)"; fi
+}
+
 dispatch() {
   set -f   # file paths are data, never globs
   case "$EVENT" in
     prompt)
       canon_for ""
       [ "$DESTR" = 1 ] && aidlc_guard_on guard_intent && run intent-guard.sh "$CANON"
+      [ -z "$BLOCK" ] && [ "$AIDLC_ROLE_MODE" != off ] && role_prompt
       [ -z "$BLOCK" ] && aidlc_guard_on guard_prompt_context && prompt_context
       ;;
     pre-edit)
+      if [ "$AIDLC_ROLE_MODE" != off ]; then
+        aidlc_role "$PROJECT"
+        _ifs=$IFS; IFS=$NL
+        for f in $FILES; do
+          IFS=$_ifs; abspath "$f"
+          aidlc_role_allows "$AIDLC_ROLE" "$AP" "$PROJECT" || { role_refuse; break; }
+        done; IFS=$_ifs
+        [ -n "$DENY" ] && return 0
+      fi
       { aidlc_guard_on guard_story || aidlc_guard_on guard_protected; } || return 0
       _ifs=$IFS; IFS=$NL
       for f in $FILES; do

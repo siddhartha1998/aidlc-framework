@@ -176,6 +176,21 @@ is_protected() {
   return 1
 }
 is_source() { aidlc_is_source "$(norm "$1")"; }
+# The person's role (aidlc.yaml role_mode, aidlc join) must allow changing the path.
+ROLE_READ=""
+role_on() {  # role_on <path>
+  [ "${AIDLC_ROLE_MODE:-off}" != off ] || return 0
+  [ -n "$ROLE_READ" ] || { aidlc_role "$REPO"; ROLE_READ=1; }
+  aidlc_role_allows "$AIDLC_ROLE" "$(absof "$1" | tr '\' '/')" "$REPO" && return 0
+  aidlc_role_msg
+  if [ "$AIDLC_ROLE_MODE" = enforce ]; then
+    aidlc_audit "deny-role: $AIDLC_ROLE: $AIDLC_ROLE_WHY"
+    printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"%s"}}\n' \
+      "$(_json_msg "[shell write] $AIDLC_ROLE_MSG")"
+    exit 0
+  fi
+  ask "[aidlc warn mode - roles are being adopted] $AIDLC_ROLE_MSG"
+}
 # Run the story gate on a path as if the Edit tool were writing it; deny with its reason.
 story_gate_on() {
   [ -f "$HOOKDIR/story-gate.sh" ] || return 0
@@ -257,6 +272,7 @@ analyse() {
       prev="$a"
       case "$(printf '%s' "$tgt" | tr 'A-Z' 'a-z')" in ""|/dev/null|'$null'|nul|'&'*) continue ;; esac
       is_protected "$tgt" && deny "the command writes to $tgt, a guardrail file the agent may not change."
+      role_on "$tgt"
       is_source "$tgt" && story_gate_on "$tgt"
     done
 
@@ -270,6 +286,7 @@ analyse() {
     if [ $writes = yes ]; then
       for a in "$@"; do
         is_protected "$a" && deny "the command ($verb) modifies $a, a guardrail file the agent may not change."
+        case "$verb" in python|python3|py|node|perl|ruby) ;; *) case "$a" in -*) ;; *) role_on "$a" ;; esac ;; esac
       done
       case "$verb" in rm|del|erase|rd|rmdir|remove-item|ri|git) ;; *)
         for a in "$@"; do is_source "$a" && story_gate_on "$a"; done ;;

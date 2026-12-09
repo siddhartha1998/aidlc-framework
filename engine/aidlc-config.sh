@@ -40,6 +40,7 @@ aidlc_defaults() {
   AIDLC_DESIGN_MODE="off"                              # off | warn | enforce (CI: ADR/threat model)
   AIDLC_COVERAGE_MODE="off"; AIDLC_COVERAGE_MIN="80"   # CI: line-coverage floor
   AIDLC_AI_REVIEW="off"; AIDLC_AI_REVIEW_AGENT="claude" # CI: headless AI review of the PR diff
+  AIDLC_ROLE_MODE="off"; AIDLC_ARCHITECTS=""            # per-person roles (aidlc join): off | warn | enforce
   # Guardrail switches (docs/ARCHITECTURE.md section 3). Every one defaults ON: a key missing
   # from an older aidlc.yaml must never silently switch a guardrail off.
   for _g in $AIDLC_GUARDS; do eval "AIDLC_G_$_g=on"; done
@@ -178,6 +179,8 @@ aidlc_load() {  # aidlc_load <start-dir>
   _c coverage_min;        case "$v" in [0-9]|[0-9][0-9]|100) AIDLC_COVERAGE_MIN="$v" ;; esac
   _c ai_review;           case "$v" in off|warn|enforce) AIDLC_AI_REVIEW="$v" ;; esac
   _c ai_review_agent;     case "$v" in claude|codex|gemini) AIDLC_AI_REVIEW_AGENT="$v" ;; esac
+  _c role_mode;           case "$v" in off|warn|enforce) AIDLC_ROLE_MODE="$v" ;; esac
+  _c architects;          AIDLC_ARCHITECTS="$v"
   for _g in $AIDLC_GUARDS; do
     _c "$_g"; case "$v" in off|false|no) eval "AIDLC_G_$_g=off" ;; esac
   done
@@ -238,6 +241,113 @@ aidlc_is_protected_extra() {
   set +f; return 1
 }
 
+# ---------------------------------------------------------------- roles (one per person)
+# Each person's role is THIS clone's git config aidlc.role (aidlc join sets it; never committed):
+#   architect  everything
+#   dev        everything except architecture decisions (ADRs, designs, threat models, aidlc.yaml)
+#   qa         test code, plus documents (test plans, bugs, sign-offs); no product code
+#   ops        CI/CD and deployment files (pipelines, Docker, IaC, Helm/K8s), plus documents
+#   ba pm      documents only (requirements, stories, plans, reports); no code
+# Architect needs the person's git email in aidlc.yaml architects: (init lists whoever set the
+# project up; an architect adds others by PR). No role chosen yet counts as dev - a role anyone
+# may pick - and the agent is reminded to run aidlc join. role_mode: off | warn | enforce.
+aidlc_role() {  # aidlc_role <dir> : AIDLC_ROLE (effective) and AIDLC_ROLE_NOTE
+  AIDLC_ROLE_NOTE=""; _r=""
+  _gc="$1/.git/config"
+  if [ -f "$_gc" ]; then   # built-ins: no process for the common case
+    _sec=""
+    while IFS= read -r _l || [ -n "$_l" ]; do
+      case "$_l" in *[[:cntrl:]]) _l=${_l%?} ;; esac; _l=${_l#"${_l%%[! 	]*}"}
+      case "$_l" in
+        \[*) _sec=$_l ;;
+        role*=*) [ "$_sec" = "[aidlc]" ] && { _r=${_l#*=}; _r=${_r#"${_r%%[! 	]*}"}; _r=${_r%"${_r##*[! 	]}"}; } ;;
+      esac
+    done < "$_gc"
+  else _r=$(git -C "$1" config --get aidlc.role 2>/dev/null); fi
+  case "$_r" in
+    architect|Architect|arch) _r=architect ;;
+    dev|Dev|developer|Developer) _r=dev ;;
+    ba|BA|qa|QA|pm|PM|ops|Ops) _r=$(printf '%s' "$_r" | tr 'A-Z' 'a-z') ;;
+    "") _r=dev; AIDLC_ROLE_NOTE="No role is chosen on this PC, so you count as a developer. Choose yours: aidlc join (or aidlc role <architect|dev|ba|qa|pm|ops>)." ;;
+    *) AIDLC_ROLE_NOTE="'$_r' is not a role (architect dev ba qa pm ops) - counted as a developer. Fix it: aidlc role <role>."; _r=dev ;;
+  esac
+  if [ "$_r" = architect ]; then
+    _e=$(git -C "$1" config --get user.email 2>/dev/null | tr 'A-Z' 'a-z')
+    case " $(printf '%s' "$AIDLC_ARCHITECTS" | tr 'A-Z,' 'a-z ') " in
+      *" $_e "*) [ -n "$_e" ] || { _r=dev; AIDLC_ROLE_NOTE="git user.email is not set, so the architect role cannot be checked - counted as a developer."; } ;;
+      *) _r=dev; AIDLC_ROLE_NOTE="${_e:-Your git email} is not in aidlc.yaml architects, so the architect role does not apply - counted as a developer. An architect adds you by PR." ;;
+    esac
+  fi
+  AIDLC_ROLE=$_r
+}
+# aidlc_role_kind <abs-or-rel path> [repo root] : AIDLC_KIND = arch | deploy | code | test | doc
+aidlc_role_kind() {
+  case "$1" in
+    */"$AIDLC_ADR_DIR"/*|"$AIDLC_ADR_DIR"/*|*threat-model*.md|*/design.md|design.md|*/"$AIDLC_PLANNING_DIR"/design-*.md|"$AIDLC_PLANNING_DIR"/design-*.md|*/aidlc.yaml|aidlc.yaml)
+      AIDLC_KIND=arch; return ;;
+  esac
+  _rp=$1; [ -n "${2:-}" ] && _rp=${1#"$2"/}
+  # CI/CD and deployment: pipelines, containers, infrastructure as code, Helm/Kubernetes
+  case "/$_rp" in
+    */.github/workflows/*|*/.github/actions/*|*/.gitlab/*|*/.azuredevops/*|*/.pipelines/*|*/pipelines/*|*/.circleci/*|*/deploy/*|*/deployment/*|*/deployments/*|*/infra/*|*/infrastructure/*|*/k8s/*|*/kubernetes/*|*/helm/*|*/charts/*|*/terraform/*|*/ansible/*)
+      AIDLC_KIND=deploy; return ;;
+  esac
+  case "${1##*/}" in
+    Dockerfile*|*.dockerfile|.dockerignore|docker-compose*|compose.yml|compose.yaml|Jenkinsfile*|azure-pipelines*.yml|azure-pipelines*.yaml|.gitlab-ci.yml|bitbucket-pipelines.yml|.travis.yml|appveyor.yml|cloudbuild.yaml|buildspec.yml|Chart.yaml|kustomization.yaml|skaffold.yaml|Procfile|serverless.yml|*.tf|*.tfvars|*.bicep|*.bicepparam)
+      AIDLC_KIND=deploy; return ;;
+  esac
+  AIDLC_KIND=doc
+  case "${1##*/}" in
+    Makefile|*.sh|*.ps1|*.psm1|*.bat|*.cmd|*.gradle|*.gradle.kts|pom.xml|*.csproj|*.sln|*.slnx|*.props|*.targets) AIDLC_KIND=code ;;
+  esac
+  [ "$AIDLC_KIND" = code ] || aidlc_is_source "$1" && AIDLC_KIND=code
+  [ "$AIDLC_KIND" = code ] || return 0
+  # a test file, by trace_test_globs (relative path globs, also matched below any folder)
+  set -f
+  for _g in $AIDLC_TRACE_TEST_GLOBS; do
+    # shellcheck disable=SC2254
+    case "$_rp" in $_g|*/$_g) AIDLC_KIND=test; break ;; esac
+  done
+  set +f
+}
+# aidlc_role_allows <role> <path> [repo root] : 0 = this role may change it; else AIDLC_ROLE_WHY
+aidlc_role_allows() {
+  [ "$1" = architect ] && return 0
+  aidlc_role_kind "$2" "${3:-}"
+  case "$1/$AIDLC_KIND" in
+    */doc|dev/code|dev/test|dev/deploy|qa/test|ops/deploy) return 0 ;;
+    */arch) AIDLC_ROLE_WHY="${2##*/} is an architecture decision (ADR, design, threat model or aidlc.yaml) - only an architect changes it" ;;
+    */deploy) AIDLC_ROLE_WHY="${2##*/} is a CI/CD or deployment file - Ops (or a developer or architect) changes it" ;;
+    qa/code) AIDLC_ROLE_WHY="${2##*/} is product code - QA writes test code (and test plans, bugs, sign-offs), a developer writes product code" ;;
+    ops/*) AIDLC_ROLE_WHY="${2##*/} is $([ "$AIDLC_KIND" = test ] && echo test || echo product) code - Ops changes CI/CD and deployment files and documents, a developer writes code" ;;
+    *) AIDLC_ROLE_WHY="${2##*/} is code - the $1 role writes documents (requirements, stories, plans, reports), not code" ;;
+  esac
+  return 1
+}
+# aidlc_role_msg : the refusal text for AIDLC_ROLE_WHY, in AIDLC_ROLE_MSG
+aidlc_role_msg() {
+  AIDLC_ROLE_MSG="[aidlc role] Your role on this PC is $AIDLC_ROLE: $AIDLC_ROLE_WHY.
+Do not work around this. Say what should change and why (in the story, the PR or a message to that
+role) and leave the change to them. If you do hold that role, choose it: aidlc role <role>
+(architect also needs your git email in aidlc.yaml architects).${AIDLC_ROLE_NOTE:+
+$AIDLC_ROLE_NOTE}"
+}
+# aidlc_role_scope : one line on what this role may change (for the prompt reminder)
+aidlc_role_scope() {
+  case "$AIDLC_ROLE" in
+    architect) AIDLC_ROLE_SCOPE="architect - may change everything, including ADRs, designs, threat models and aidlc.yaml" ;;
+    dev) AIDLC_ROLE_SCOPE="developer - may change code, tests and documents; not ADRs, designs, threat models or aidlc.yaml (architect)" ;;
+    qa) AIDLC_ROLE_SCOPE="QA - may change test code and documents (test plans, bugs, sign-offs); not product code or architecture decisions" ;;
+    ops) AIDLC_ROLE_SCOPE="Ops - may change CI/CD and deployment files (pipelines, Docker, infrastructure as code, Helm/Kubernetes) and documents; not product or test code, not architecture decisions" ;;
+    *) AIDLC_ROLE_SCOPE="$AIDLC_ROLE - may change documents only (requirements, stories, plans, reports); no code, no architecture decisions" ;;
+  esac
+}
+# aidlc_role_cmd_allows <role> <workflow role label> : may this person run that workflow?
+aidlc_role_cmd_allows() {
+  case "$1/$2" in architect/*|*/all|*/|dev/ba|dev/qa|dev/pm|dev/ops|dev/dev) return 0 ;; esac
+  [ "$1" = "$2" ]
+}
+
 # Append to the per-clone audit log (under .git, so never committed). Used by observe mode and
 # by every hard block, so a team can see what the gates did before tightening them.
 aidlc_audit() {
@@ -281,7 +391,7 @@ aidlc_export() {
     AIDLC_TRACE_TEST_GLOBS AIDLC_BUILD_CMD AIDLC_TEST_CMD AIDLC_E2E_CMD \
     AIDLC_PLANNING_DIR AIDLC_ADR_DIR AIDLC_RELEASE_DIR AIDLC_INCIDENT_DIR AIDLC_MEMORY_FILE \
     AIDLC_ADO_ORG AIDLC_ADO_PROJECT AIDLC_DEFAULT_BRANCH AIDLC_PROJECT_NAME AIDLC_STACKS AIDLC_AGENTS \
-    AIDLC_CI_PROVIDER AIDLC_P1_MIN_ACS AIDLC_READY_GATE AIDLC_HIGH_RISK AIDLC_DESIGN_MODE     AIDLC_COVERAGE_MODE AIDLC_COVERAGE_MIN AIDLC_AI_REVIEW AIDLC_AI_REVIEW_AGENT AIDLC_MACHINE_LOCKS AIDLC_MIN_GATE AIDLC_MIN_SEC AIDLC_POLICY_FOUND
+    AIDLC_CI_PROVIDER AIDLC_P1_MIN_ACS AIDLC_READY_GATE AIDLC_HIGH_RISK AIDLC_DESIGN_MODE     AIDLC_COVERAGE_MODE AIDLC_COVERAGE_MIN AIDLC_AI_REVIEW AIDLC_AI_REVIEW_AGENT AIDLC_ROLE_MODE AIDLC_ARCHITECTS AIDLC_MACHINE_LOCKS AIDLC_MIN_GATE AIDLC_MIN_SEC AIDLC_POLICY_FOUND
   for _g in $AIDLC_GUARDS; do export "AIDLC_G_$_g"; done
 }
 

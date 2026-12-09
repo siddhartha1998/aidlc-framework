@@ -42,13 +42,13 @@ parts your project chooses (your AI agent, your stack, your processes, your CI) 
 
 ```sh
 # macOS / Linux / Git Bash on Windows  ->  installs into ~/.aidlc
-git clone --depth 1 --branch v0.4.0 --sparse https://github.com/siddhartha1998/aidlc-framework.git ~/.aidlc \
+git clone --depth 1 --branch v0.5.0 --sparse https://github.com/siddhartha1998/aidlc-framework.git ~/.aidlc \
   && git -C ~/.aidlc sparse-checkout set bin engine context stacks/common
 ```
 
 ```powershell
 # Windows PowerShell  ->  installs into %USERPROFILE%\.aidlc
-git clone --depth 1 --branch v0.4.0 --sparse https://github.com/siddhartha1998/aidlc-framework.git $HOME\.aidlc
+git clone --depth 1 --branch v0.5.0 --sparse https://github.com/siddhartha1998/aidlc-framework.git $HOME\.aidlc
 git -C $HOME\.aidlc sparse-checkout set bin engine context stacks/common
 ```
 
@@ -64,7 +64,7 @@ full instead (`git clone <url>`), which works the same way.
 | PowerShell | `Set-Alias aidlc $HOME\.aidlc\bin\aidlc.cmd` to your `$PROFILE` | `aidlc version` |
 | cmd | add `%USERPROFILE%\.aidlc\bin` to PATH | `aidlc version` |
 
-It should print `0.4.0`. The rest of this page writes `aidlc`; without the alias use
+It should print `0.5.0`. The rest of this page writes `aidlc`; without the alias use
 `sh ~/.aidlc/bin/aidlc` (or `%USERPROFILE%\.aidlc\bin\aidlc.cmd`).
 
 > **Use Git Bash (or the macOS/Linux terminal) for `aidlc init`.** The wizard needs an
@@ -269,6 +269,29 @@ claude mcp add --scope local azure-devops -- cmd /c npx -y @azure-devops/mcp <or
 
 ## Part E — Join a project that is already set up (every teammate, once per PC)
 
+**Do not run `aidlc init`** on a project that is already set up: the setup is in the repository
+and belongs to the whole team. (If you do, init notices the existing `aidlc.yaml` and offers to
+join instead. Nothing is overwritten either way.)
+
+**With the framework installed (A2), one command does steps 2-5:**
+
+```sh
+git clone <project url>
+aidlc join <project>       # git hooks on, your role, agent checks, your own sign-in, self-test
+```
+
+It asks for your **role**: dev, BA, QA, PM or Ops, and architect only if your git email is in
+`aidlc.yaml` `architects:`. The role decides what your AI agent may change: QA writes test code
+and documents, Ops writes CI/CD and deployment files and documents, BA and PM write documents
+only, a developer writes everything except
+architecture decisions. Change your role later with `aidlc role <role>`. Details:
+[ROLES.md](ROLES.md).
+
+`aidlc join` sets up this PC only and never changes a project file. In a workspace it covers
+the root and every part repository you have cloned, and names the ones still to clone.
+
+**Without the framework, by hand:**
+
 1. Do **A1** (Git, your AI agent, your stack's tools). You do not need the framework.
 2. Clone the project as usual and switch on its git hooks — **once per clone**:
    ```sh
@@ -343,12 +366,19 @@ Branch names carry the work item: `feat/12345-refund-api`, `fix/BUG-0007-login-l
 When Platform releases a new version:
 
 ```sh
-git -C ~/.aidlc fetch --depth 1 origin v0.4.0 && git -C ~/.aidlc checkout -q FETCH_HEAD   # the new tag
+git -C ~/.aidlc fetch --depth 1 origin v0.5.0 && git -C ~/.aidlc checkout -q FETCH_HEAD   # the new tag
 cd path/to/your-project
 aidlc sync .              # refreshes .aidlc/ (engine, stacks, workflows) to the new version
 aidlc doctor .
-git add .aidlc && git commit -m "chore: imark-aidlc 0.4.0"
+git add .aidlc && git commit -m "chore: imark-aidlc 0.5.0"
 ```
+
+**Changing the setup** (add an agent, switch on a gate, change CI): the tech lead runs
+`aidlc init .` again and chooses **c**. Every question starts from the project's current answers,
+so Enter keeps what is there. Only the answers you change are written back to `aidlc.yaml`, one
+key at a time, keeping comments and hand edits. Files the new answers need are added and
+existing files are never overwritten. Review it with `git diff`, then commit it by PR like any
+other change.
 
 `sync` never touches your edited files (AGENTS.md, standards, aidlc.yaml). To add something you
 said "no" to earlier (an agent, a process, a standard), change the answer by running

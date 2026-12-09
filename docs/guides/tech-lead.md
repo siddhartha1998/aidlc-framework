@@ -133,6 +133,16 @@ Fix false positives in `aidlc.yaml` (`source_extensions`, `protected_paths`,
 guard nobody remembers to switch back on. Platform can lock guards org-wide with
 `AIDLC_LOCKED_GUARDS`.
 
+### Roles
+
+`role_mode` follows the same rollout: `warn` for a sprint, then `enforce`. You become the
+architect when you run `aidlc init`. Add other architects to `architects:` in `aidlc.yaml` by PR.
+A role is a setting on each PC, so also make the rules required reviews on `main`:
+- architects own `docs/adr/`, threat models, designs and `aidlc.yaml`;
+- developers own the source paths.
+
+[ROLES.md](../ROLES.md) has the Azure DevOps, GitHub and GitLab settings.
+
 ## 7. Keeping the framework current
 
 - `aidlc sync <repo>` after the team agrees to a new framework version. Read the CHANGELOG

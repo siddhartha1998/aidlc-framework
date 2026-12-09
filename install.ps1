@@ -6,10 +6,10 @@
 # `aidlc init` fetches an agent's files, a stack, a process, the standards or a CI template only
 # when a project chooses it. Needs Git for Windows (it provides git and the sh the engine runs on).
 #
-# Settings: $env:AIDLC_REPO, $env:AIDLC_REF (default v0.4.0), $env:AIDLC_HOME (default ~\.aidlc)
+# Settings: $env:AIDLC_REPO, $env:AIDLC_REF (default v0.5.0), $env:AIDLC_HOME (default ~\.aidlc)
 $ErrorActionPreference = 'Stop'
 $repo = if ($env:AIDLC_REPO) { $env:AIDLC_REPO } else { 'https://github.com/siddhartha1998/aidlc-framework.git' }
-$ref  = if ($env:AIDLC_REF)  { $env:AIDLC_REF }  else { 'v0.4.0' }
+$ref  = if ($env:AIDLC_REF)  { $env:AIDLC_REF }  else { 'v0.5.0' }
 $dir  = if ($env:AIDLC_HOME) { $env:AIDLC_HOME } else { Join-Path $HOME '.aidlc' }
 
 if (-not (Get-Command git -ErrorAction SilentlyContinue)) {

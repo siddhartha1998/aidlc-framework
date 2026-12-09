@@ -20,6 +20,12 @@ and every phase has an owner who signs its output.
 | **PM / Scrum Master** | sprint plan, standup, status report, sprint review and `aidlc metrics` | [docs/guides/pm.md](docs/guides/pm.md) |
 | **Release / Ops** | release plan and notes, go-live checklist, incident and postmortem | [docs/guides/ops.md](docs/guides/ops.md) |
 
+Each person chooses a role when they join a project (`aidlc join`), and the role decides what
+their AI agent may change. The architect may change everything. A developer may change
+everything except architecture decisions. QA may change test code and documents. Ops may change
+CI/CD and deployment files and documents. BA and PM may change documents only. The person who sets the project up is its architect. See
+[docs/ROLES.md](docs/ROLES.md).
+
 ## Supported AI coding agents
 
 | Tier | Agent | How the rules bind it |

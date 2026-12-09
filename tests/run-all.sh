@@ -53,6 +53,10 @@ run sh "$FW/tests/run-connect.sh" "$FW"
 
 section "enforcement add-ons + architect role: ready gate, design check, coverage, AI review, metrics"
 run sh "$FW/tests/run-enforce.sh" "$FW"
+section "already set up: init re-run keeps the setup, aidlc join for teammates"
+run sh "$FW/tests/run-join.sh" "$FW"
+section "roles: per person, by file kind and workflow; pre-commit role check; aidlc role / join"
+run sh "$FW/tests/run-roles.sh" "$FW"
 
 section "installer: single, monorepo, workspace; every agent; standards; doctor; sync; self-test"
 run sh "$FW/tests/run-init.sh" "$FW"

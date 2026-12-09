@@ -3,6 +3,58 @@
 All notable changes to imark-aidlc. Versions follow [semver](https://semver.org): a project
 bumps its pinned version deliberately with `aidlc sync`.
 
+## 0.5.0 — roles per person, teammates join, re-running init is safe
+
+**Added: roles, one per person** (`role_mode: off | warn | enforce`, `architects:`; [docs/ROLES.md](docs/ROLES.md))
+- **Architect** may change everything. **Developer** may change everything except architecture
+  decisions: `adr_dir`, threat models, designs and `aidlc.yaml`. **QA** may change test code
+  (`trace_test_globs`) and documents. **Ops** may change CI/CD and deployment files
+  (pipelines, Docker, infrastructure as code, Helm/Kubernetes, `deploy/`, `infra/`, ...) and
+  documents. Pipeline files stay agent-protected, so Ops edits those by hand. **BA and PM** may
+  change documents only.
+- The same rules apply to workflows. Architect runs all of them, a developer all but the
+  architect's, and BA, QA, PM and Ops their own plus the shared ones.
+- Each person's role is stored in their clone's git config (`aidlc.role`), never committed.
+  `aidlc join` asks for it, `aidlc join --role <r>` sets it without asking, and the new
+  `aidlc role [<r>]` shows or changes it.
+- Someone without a role counts as a developer and is reminded to choose one.
+- The person who runs `aidlc init` becomes the architect: their git email goes into
+  `architects:` and their role is set. Only listed emails can take the architect role; an
+  architect adds others by PR.
+- Checked at four places:
+  - the agent's file edits;
+  - shell commands that write files;
+  - the workflow named in the prompt (`/x`, `/aidlc:x`, "run the x workflow");
+  - the new `role-check.sh` in the pre-commit hook, which skips merges, cherry-picks, reverts
+    and rebases.
+- In `warn` mode the agent asks and the commit warns; in `enforce` both refuse.
+- Each prompt restates the person's role to the agent. `aidlc doctor` reports it.
+- `init` asks for `role_mode` in step 6: `enforce` for a new project, `warn` for an existing
+  one. A missing key means off, so `aidlc sync` switches nothing on.
+- An existing AIDLC pre-commit hook gains the role check when `init` is re-run.
+
+
+**Added: `aidlc join [dir] [--no-test]`** for a teammate on a project that is already set up. It
+sets up this PC only and never changes a project file: switches on the project's git hooks
+(`core.hooksPath .githooks`, in the root and every cloned part of a workspace), checks each
+agent's config is in the repository and says the agent's one-time step (Gemini and Codex hook
+approval), signs the person in to git and the tracker (as `aidlc connect`), and runs the
+self-test. A workspace part not cloned yet is named.
+
+**Changed: `aidlc init` on a project that already has an `aidlc.yaml`**
+- It says the project is set up and offers **join** (the default), **c** to change the setup, or
+  cancel. Without a terminal it re-runs with the project's answers.
+- Every question starts from the project's current answers (root, part overlays and workspace
+  part repositories), so Enter keeps the setup. Before, it started from the recommendations.
+- Answers that differ from the project's are written back to `aidlc.yaml`, one key at a time;
+  comments, hand edits and a custom `id_regex` are kept. Switching off a parent also writes what
+  hangs on it (QA off -> `trace_mode`, CI changed -> design check and AI review). A combined
+  root's `stacks`, `build_cmd`, `test_cmd` and `coverage_cmd` follow its parts. `--dry-run` shows
+  each key it would change. Before, an existing `aidlc.yaml` was kept as it was, so a changed
+  answer added files that `aidlc.yaml` did not know about.
+
+**Tests:** new `tests/run-join.sh` and `tests/run-roles.sh`.
+
 ## 0.4.0 — architect role, enforcement add-ons, board connections
 
 **Added: the Architect role** (`process_arch`, asked in wizard step 5)

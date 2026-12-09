@@ -9,6 +9,9 @@
 #                      [--no-test | --no]   skip the self-test that runs after init
 #                      [--org-policy]       also generate org-wide policy files (aidlc-org-policy/)
 #                      [--tracker azure|github|gitlab|none] [--connect cli|mcp|both|none]
+#   aidlc join   [dir] [--role r] [--no-test]  a teammate on a project already set up: this PC only
+#                       (git hooks, your role, agent checks, sign-in) - never changes project files
+#   aidlc role   [architect|dev|ba|qa|pm|ops] [dir]  show or choose your role in this project
 #   aidlc connect [dir] [--check]  sign THIS person in to git + the tracker (az/gh/glab, MCP)
 #   aidlc doctor <dir>
 #   aidlc metrics [dir] [--days 30] [--out file.md]  delivery + guardrail metrics from git, the
@@ -25,7 +28,9 @@
 # Every "yes" generates DEFAULT files the team then edits to fit the project. Enter accepts the
 # recommendation; --yes takes every recommendation. Nothing is written until the summary is
 # confirmed. An existing file is never overwritten: where init cannot merge it writes
-# <file>.aidlc-proposed beside it. Re-running is harmless.
+# <file>.aidlc-proposed beside it. Re-running is harmless: on a project that already has an
+# aidlc.yaml, init offers 'aidlc join' (teammates) or starts every question from the project's
+# current answers, and writes back to aidlc.yaml only the answers that were changed.
 #
 # Project structures:
 #   single     one repo, backend OR frontend (or a small full-stack app)
@@ -157,10 +162,11 @@ ask() {  # ask <VAR> <question> <default>
     printf '  ? %s [%s]: ' "$2" "$3" > "$TTY"; read -r _a < "$TTY" || _a=""
     [ -n "$_a" ] || _a="$3"
   else _a="$3"; fi
-  eval "$1=\$_a"
+  eval "$1=\$_a; DEF_$1=\$3"     # DEF_<VAR>: what was offered, so a re-run can tell what changed
 }
 ask_yn() {  # ask_yn <VAR> <question> <yes|no> [one-line why] -> VAR = on | off
   d=$3
+  if [ "$d" = yes ]; then eval "DEF_$1=on"; else eval "DEF_$1=off"; fi
   if can_ask; then
     [ -n "${4:-}" ] && printf '    %s\n' "$4" > "$TTY"
     while :; do
@@ -170,6 +176,31 @@ ask_yn() {  # ask_yn <VAR> <question> <yes|no> [one-line why] -> VAR = on | off
   else
     if [ "$d" = yes ]; then eval "$1=on"; else eval "$1=off"; fi
   fi
+}
+# ---- a re-run on a project already set up: every question starts from the project's answers
+PRIOR=no
+pv() {  # pv <key> <default> [repo] : the project's current value (non-empty), else the default
+  if [ "$PRIOR" = yes ]; then _pv=$(yget "${3:-$R}" "$1"); [ -n "$_pv" ] && { printf '%s' "$_pv"; return; }; fi
+  printf '%s' "$2"
+}
+pyn() {  # pyn <key> <yes|no> [repo] : the project's on/off switch as the yes/no default of ask_yn
+  case "$(pv "$1" "" "${3:-}")" in on) echo yes ;; off) echo no ;; *) echo "$2" ;; esac
+}
+asked() { eval "[ -n \"\${DEF_$1+x}\" ]"; }
+changed() { asked "$1" && eval "[ \"\${$1:-}\" != \"\${DEF_$1:-}\" ]"; }   # changed <VAR> : asked, and the offered answer was not taken
+newer() {  # newer <VAR> <the project's value> : asked, and the answer differs from what the project has
+  asked "$1" || return 1                         # (with no value there: from what was offered)
+  changed "$1" && return 0
+  [ -n "$2" ] && eval "[ \"\${$1:-}\" != \"\$2\" ]"
+}
+yset() {  # yset <repo> <key> <value> : set one key in <repo>/aidlc.yaml, keeping everything else
+  _yf="$1/aidlc.yaml"
+  [ "$(yget "$1" "$2")" = "$3" ] && return 0
+  if [ "$DRY" = yes ]; then add "$_yf: $2: $3 (dry run)"; return 0; fi
+  K="$2" V="$3" awk 'BEGIN { k = ENVIRON["K"]; v = ENVIRON["V"] }
+    !d && $0 ~ ("^[[:space:]]*" k "[[:space:]]*:") { print k ": " v; d = 1; next }
+    { print } END { if (!d) print k ": " v }' "$_yf" > "$_yf.tmp" && mv "$_yf.tmp" "$_yf"
+  add "$_yf: $2: $3"
 }
 ask_choice() {  # ask_choice <VAR> <question> <default> <choice...>
   _var=$1; _q=$2; _d=$3; shift 3
@@ -361,19 +392,45 @@ cmd_init() {
   fi
   STEPN=0
 
+  # ---------------------------------------------------------------- already set up?
+  # A project with an aidlc.yaml was set up by someone and committed. A teammate needs only
+  # 'aidlc join' (this PC, nothing in the project changes). Changing the setup starts every
+  # question from the project's current answers, so Enter keeps the setup as it is.
+  PRIOR=no; PC=$R
+  if [ -f "$R/aidlc.yaml" ]; then
+    PRIOR=yes
+    if [ "$(yget "$R" repo_role)" = planning ]; then
+      for p in $(yget "$R" parts); do [ -f "$R/${p%%=*}/aidlc.yaml" ] && { PC="$R/${p%%=*}"; break; }; done
+    fi
+    pver=$(sed -n '1s/.*framework (\([^)]*\)).*/\1/p' "$R/aidlc.yaml" | tr -d '\r')
+    say "aidlc $VERSION - $R is already set up$([ -n "$pver" ] && echo " (by aidlc $pver)")."
+    say "  Joining the team? You do not need init - run: aidlc join $R"
+    say "  (git hooks, agent checks and your own sign-in, for this PC; the project is not changed)"
+    if can_ask; then
+      ask_choice EXISTING "Enter = join, c = change the project's setup (starts from its current answers), n = cancel" join join c n
+      case "$EXISTING" in
+        join) cmd_join "$R" ${NOTEST:+--no-test}; return $? ;;
+        n) say "Nothing written."; return 0 ;;
+      esac
+    else
+      say "  Re-running init with the project's current answers: only missing files are added."
+    fi
+  fi
+
   n=$(git -C "$R" rev-list --count HEAD 2>/dev/null || echo 0)
   MODE=${A_MODE:-$([ "${n:-0}" -gt 0 ] && echo existing || echo new)}
-  say "aidlc $VERSION - set up the AI-assisted SDLC in $R ($MODE project)"
+  [ "$PRIOR" = yes ] || say "aidlc $VERSION - set up the AI-assisted SDLC in $R ($MODE project)"
 
-  D_PARTS=${A_PARTS:-$(detect_parts "$R")}
+  D_PARTS=${A_PARTS:-$(pv parts "$(detect_parts "$R")")}
   D_STRUCT=single
   if [ -n "$A_STRUCT" ]; then D_STRUCT=$A_STRUCT
+  elif [ "$PRIOR" = yes ]; then D_STRUCT=$(pv structure single)
   elif [ "$(printf '%s' "$D_PARTS" | wc -w)" -ge 2 ] && [ -z "$(detect_stacks "$R" 1)" ]; then D_STRUCT=combined; fi
 
   # ---------------------------------------------------------------- express: one screen, one answer
   # Most projects take every recommendation. Show what was detected and what would be set up, and
   # let Enter accept it; "c" walks the seven steps for anyone who wants to choose.
-  if can_ask; then
+  if can_ask && [ "$PRIOR" = no ]; then
     say ""; say "Detected"
     if [ "$D_STRUCT" = single ]; then
       st=$(detect_stacks "$R"); say "  single repo: ${st:-generic}$( f=$(detect_frameworks "$R" "$st"); [ -n "$f" ] && echo " ($f)")"
@@ -387,6 +444,7 @@ cmd_init() {
     say "  processes   BA, QA, Dev, Architect, PM, Release/Ops (templates + workflows)"
     say "  guardrails  all on; process gates $([ "$MODE" = existing ] && echo "observe (log only - existing project)" || echo enforce)"
     say "  standards   git, code (per stack), security; pre-commit + commit-msg hooks; CI ${A_CI:-$(detect_ci "$R")}; trace check warn"
+    say "  roles       one per person, chosen at aidlc join; you (setting it up) are the architect - $([ "$MODE" = existing ] && echo "warn (existing project)" || echo enforce)"
     say "  enforcement ready gate; in CI: design check, coverage >= 80%, AI code review ($([ "$MODE" = existing ] && echo "warn - existing project" || echo "enforce; AI review warn until its key is set"))"
     say ""
     ask_choice EXPRESS "Use this setup? Enter = yes, c = customize step by step, n = cancel" yes yes c n
@@ -399,7 +457,7 @@ cmd_init() {
 
   # ================================================================ 1. project
   step "Project: structure and stacks"
-  ask PROJECT "Project name" "$(basename "$R")"
+  ask PROJECT "Project name" "$(pv project_name "$(basename "$R")")"
   note "single   = one repo for the backend OR the frontend"
   note "combined = backend AND frontend together (monorepo, or a planning workspace like DataPlane)"
   ask_choice STRUCTURE "Project structure" "$D_STRUCT" single combined
@@ -408,18 +466,19 @@ cmd_init() {
   git -C "$R" rev-parse --git-dir >/dev/null 2>&1 || HAS_GIT=no
   if [ "$STRUCTURE" = single ]; then
     [ "$HAS_GIT" = yes ] || die "$R is not a git repository (run git init first)"
-    D_ST=${A_STACK:-$(detect_stacks "$R")}; [ -n "$D_ST" ] || D_ST=generic
-    ask ST "Stacks ($(stack_names))" "$D_ST"; ST=$(printf '%s' "$ST" | tr ',' ' ')
-    D_FW=$(detect_frameworks "$R" "$ST")
-    ask FWK "Frameworks" "${D_FW:-none}"; [ "$FWK" = none ] && FWK=""
-    ask_choice SINGLE_ROLE "This repo is the" "${A_ROLE:-$(guess_role "$(basename "$R")" "$ST" "$FWK")}" backend frontend fullstack
+    D_ST=${A_STACK:-$(pv stacks "$(detect_stacks "$R")")}; [ -n "$D_ST" ] || D_ST=generic
+    ask ST "Stacks ($(stack_names))" "$D_ST"; newer ST "$(yget "$R" stacks)" && pset SCHG 1 yes; ST=$(printf '%s' "$ST" | tr ',' ' ')
+    D_FW=$(detect_frameworks "$R" "$ST"); [ "$PRIOR" = yes ] && D_FW=$(yget "$R" frameworks)
+    ask FWK "Frameworks" "${D_FW:-none}"; newer FWK "$(yget "$R" frameworks)" && pset FCHG 1 yes; [ "$FWK" = none ] && FWK=""
+    ask_choice SINGLE_ROLE "This repo is the" "${A_ROLE:-$(pv part_role "$(guess_role "$(basename "$R")" "$ST" "$FWK")")}" backend frontend fullstack
     # A single repo holds its own planning AND its code. A separate planning repo exists only in
     # the combined/workspace structure, where it is the root and the parts live inside it.
     IN_WS=off
     NPARTS=1; pset DIR 1 "."; pset ROLE 1 "$SINGLE_ROLE"; pset STACKS 1 "$ST"; pset FW 1 "$FWK"
   else
     D_LAYOUT=${A_LAYOUT:-monorepo}
-    if [ -z "$A_LAYOUT" ]; then
+    [ -z "$A_LAYOUT" ] && case "$(pv layout "")" in monorepo|workspace) D_LAYOUT=$(pv layout "") ;; esac
+    if [ -z "$A_LAYOUT" ] && [ "$PRIOR" = no ]; then
       for p in $D_PARTS; do [ -d "$R/${p%%=*}/.git" ] && D_LAYOUT=workspace; done
       [ -d "$R/aaid_artifacts" ] && D_LAYOUT=workspace
     fi
@@ -434,9 +493,10 @@ cmd_init() {
       NPARTS=$((NPARTS + 1)); d=${p%%=*}; ro=${p#*=}; [ "$ro" = "$p" ] && ro=$(guess_role "$d" "" "")
       pset DIR $NPARTS "$d"; pset ROLE $NPARTS "$ro"
       [ -d "$R/$d" ] || { [ "$DRY" = no ] && mkdir -p "$R/$d"; note "$d/ does not exist yet - it will be created"; }
-      D_ST=$(detect_stacks "$R/$d" 3); [ -n "$D_ST" ] || D_ST=generic
-      ask ST "  Stacks for $d/ ($ro)" "$D_ST"; ST=$(printf '%s' "$ST" | tr ',' ' '); pset STACKS $NPARTS "$ST"
-      D_FW=$(detect_frameworks "$R/$d" "$ST"); ask FWK "  Frameworks for $d/" "${D_FW:-none}"; [ "$FWK" = none ] && FWK=""
+      D_ST=$(pv stacks "$(detect_stacks "$R/$d" 3)" "$R/$d"); [ -n "$D_ST" ] || D_ST=generic
+      ask ST "  Stacks for $d/ ($ro)" "$D_ST"; newer ST "$(yget "$R/$d" stacks)" && pset SCHG $NPARTS yes; ST=$(printf '%s' "$ST" | tr ',' ' '); pset STACKS $NPARTS "$ST"
+      D_FW=$(detect_frameworks "$R/$d" "$ST"); [ "$PRIOR" = yes ] && [ -f "$R/$d/aidlc.yaml" ] && D_FW=$(yget "$R/$d" frameworks)
+      ask FWK "  Frameworks for $d/" "${D_FW:-none}"; newer FWK "$(yget "$R/$d" frameworks)" && pset FCHG $NPARTS yes; [ "$FWK" = none ] && FWK=""
       pset FW $NPARTS "$FWK"
       if [ "$LAYOUT" = workspace ] && [ ! -d "$R/$d/.git" ]; then
         ask_yn GI "  $d/ is not a git repo yet - git init it?" yes
@@ -449,25 +509,27 @@ cmd_init() {
   ALL_FW=$(i=1; while [ $i -le $NPARTS ]; do pget FW $i; printf ' '; i=$((i+1)); done | tr ' ' '\n' | awk 'NF && !s[$0]++' | tr '\n' ' ' | sed 's/ $//')
   for s in $ALL_STACKS; do stack_conf "$s" >/dev/null || warn "no stack definition for '$s' (stacks/$s.conf) - treated as generic"; done
 
-  ask_choice IDS "Work-item ids: ado (12345), jira (PAY-12), dataplane (E-03-06)" "${A_IDS:-$([ "$LAYOUT" = workspace ] || [ "$IN_WS" = on ] && echo dataplane || echo ado)}" ado jira dataplane
+  D_IDS=$([ "$LAYOUT" = workspace ] || [ "$IN_WS" = on ] && echo dataplane || echo ado)
+  case "$(pv id_regex "")" in '') ;; '[0-9]{3,}') D_IDS=ado ;; '[A-Z][A-Z0-9]+-[0-9]+') D_IDS=jira ;; *) D_IDS=dataplane ;; esac
+  ask_choice IDS "Work-item ids: ado (12345), jira (PAY-12), dataplane (E-03-06)" "${A_IDS:-$D_IDS}" ado jira dataplane
   ADO_ORG=""; ADO_PROJECT=""; GITLAB_URL=""
-  ask_choice TRACKER "Where work items and pull requests live" "${A_TRACKER:-$(detect_tracker "$R")}" azure github gitlab none
+  ask_choice TRACKER "Where work items and pull requests live" "${A_TRACKER:-$(pv tracker "$(detect_tracker "$R")")}" azure github gitlab none
   if [ "$TRACKER" = azure ]; then
     _rem=$(git -C "$R" remote get-url origin 2>/dev/null); _on=$(ado_org_name "$_rem"); D_ORG=""
     case "$_rem" in *dev.azure.com*|*visualstudio.com*) D_ORG="https://dev.azure.com/$_on" ;; esac
     D_PRJ=$(printf '%s' "$_rem" | sed -n -E 's#.*dev\.azure\.com[:/](v3/)?[^/]+/([^/]+)/.*#\2#p' | sed 's/%20/ /g')
-    ask ADO_ORG "Azure DevOps organisation URL" "$D_ORG"
-    [ -n "$ADO_ORG" ] && ask ADO_PROJECT "Azure DevOps project" "$D_PRJ"
+    ask ADO_ORG "Azure DevOps organisation URL" "$(pv ado_org "$D_ORG")"
+    [ -n "$ADO_ORG" ] && ask ADO_PROJECT "Azure DevOps project" "$(pv ado_project "$D_PRJ")"
   fi
   [ "$TRACKER" = gitlab ] && GITLAB_URL=$(gitlab_base "$(git -C "$R" remote get-url origin 2>/dev/null)")
   D_BRANCH=$(git -C "$R" symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null | sed 's|^origin/||')
   [ -n "$D_BRANCH" ] || D_BRANCH=$(git -C "$R" symbolic-ref --short HEAD 2>/dev/null || echo main)
-  ask BRANCH "Default branch" "$D_BRANCH"
+  ask BRANCH "Default branch" "$(pv default_branch "$D_BRANCH")"
 
   # ================================================================ 2. AI agents
   step "AI coding agents"
   note "Each agent gets the same guardrails through its own hook config, and the workflows as its commands."
-  ask AGENTS "Agents people use here ($ALL_AGENTS)" "${A_AGENTS:-$(detect_agents "$R")}"
+  ask AGENTS "Agents people use here ($ALL_AGENTS)" "${A_AGENTS:-$(pv agents "$(detect_agents "$R")")}"
   AGENTS=$(printf '%s' "$AGENTS" | tr ',' ' ')
   CONNECT=none
   if [ "$TRACKER" != none ]; then
@@ -475,7 +537,7 @@ cmd_init() {
     note "  cli  = git + $(case "$TRACKER" in azure) echo 'az (azure-devops extension)' ;; github) echo gh ;; gitlab) echo glab ;; esac), signed in once per PC (works with every agent)"
     note "  mcp  = the $TRACKER MCP server, registered in each agent's project MCP config (sign in inside the agent)"
     note "  both = either; workflows prefer the MCP tools when the agent has them"
-    ask_choice CONNECT "Connect agents to $TRACKER through" "${A_CONNECT:-cli}" cli mcp both none
+    ask_choice CONNECT "Connect agents to $TRACKER through" "${A_CONNECT:-$(pv connect cli)}" cli mcp both none
   fi
   note "Org-wide locking: machine-level files (deployed by Platform) that lock chosen guardrails on for"
   note "every project and every agent - even projects that never ran aidlc init."
@@ -491,18 +553,18 @@ cmd_init() {
   note "Yes generates: BRD, PRD, story, review and research templates; the planning and sources folders;"
   note "the BA workflows (import-sources, write-brd, write-prd, refine-backlog, write-story, sync-board,"
   note "requirements-from-code) for every selected agent - BRD and PRD generated from a brief or attached files."
-  ask_yn PROC_BA "Set up the BA process?" yes
-  P1_MIN=3; [ "$PROC_BA" = on ] && ask P1_MIN "Minimum acceptance criteria for a P1 story (Definition of Ready)" 3
+  ask_yn PROC_BA "Set up the BA process?" "$(pyn process_ba yes)"
+  P1_MIN=3; [ "$PROC_BA" = on ] && ask P1_MIN "Minimum acceptance criteria for a P1 story (Definition of Ready)" "$(pv p1_min_acs 3)"
 
   # ================================================================ 4. QA process
   step "QA process (test plans, automation, sign-off)"
   note "Yes generates: test-plan and bug templates, the trace check (AC -> test case -> test code),"
   note "and the QA workflows (test-plan, automate-tests, trace-check, raise-bug, qa-signoff)."
-  ask_yn PROC_QA "Set up the QA process?" yes
+  ask_yn PROC_QA "Set up the QA process?" "$(pyn process_qa yes)"
   TRACE=off; E2E=""
   if [ "$PROC_QA" = on ]; then
-    ask_choice TRACE "Trace check in CI: off, warn or enforce" warn off warn enforce
-    ask E2E "End-to-end test command (blank if none yet)" ""
+    ask_choice TRACE "Trace check in CI: off, warn or enforce" "$(pv trace_mode warn)" off warn enforce
+    ask E2E "End-to-end test command (blank if none yet)" "$(pv e2e_cmd "")"
   fi
 
   # ================================================================ 5. Dev process (+ PM, Ops)
@@ -510,70 +572,79 @@ cmd_init() {
   note "Yes generates: ADR, feature-doc and threat-model templates, per-part build/test commands,"
   note "and the dev workflows (start-work, implement, debug, explain-change, document-change,"
   note "story-complete, create-pr, write-adr, threat-model) with code and security reviewer agents."
-  ask_yn PROC_DEV "Set up the Dev process?" yes
+  ask_yn PROC_DEV "Set up the Dev process?" "$(pyn process_dev yes)"
   FEAT=""
   COV_MODE=off; COV_MIN=80
   if [ "$PROC_DEV" = on ] || [ "$PROC_QA" = on ]; then
     note "Coverage gate: CI runs the tests with coverage and fails below a line-coverage floor."
-    ask_choice COV_MODE "Coverage gate in CI: off, warn or enforce" "$([ "$MODE" = existing ] && echo warn || echo enforce)" off warn enforce
-    [ "$COV_MODE" != off ] && ask COV_MIN "  Minimum line coverage (%)" 80
+    ask_choice COV_MODE "Coverage gate in CI: off, warn or enforce" "$(pv coverage_mode "$([ "$MODE" = existing ] && echo warn || echo enforce)" "$PC")" off warn enforce
+    [ "$COV_MODE" != off ] && ask COV_MIN "  Minimum line coverage (%)" "$(pv coverage_min 80 "$PC")"
   fi
   i=1; while [ $i -le $NPARTS ]; do
     d=$(pget DIR $i); st=$(pget STACKS $i); lbl=$([ "$d" = . ] && echo "" || echo " for $d/")
     pset BUILD $i ""; pset TEST $i ""
     if [ "$PROC_DEV" = on ] || [ "$PROC_QA" = on ]; then
-      ask B "  Build command$lbl" "$(stack_cmds build_cmd "$st" "$R/$d")"; pset BUILD $i "$B"
-      ask Tc "  Test command$lbl" "$(stack_cmds test_cmd "$st" "$R/$d")"; pset TEST $i "$Tc"
+      ask B "  Build command$lbl" "$(pv build_cmd "$(stack_cmds build_cmd "$st" "$R/$d")" "$R/$d")"; pset BUILD $i "$B"; newer B "$(yget "$R/$d" build_cmd)" && pset BCHG $i yes
+      ask Tc "  Test command$lbl" "$(pv test_cmd "$(stack_cmds test_cmd "$st" "$R/$d")" "$R/$d")"; pset TEST $i "$Tc"; newer Tc "$(yget "$R/$d" test_cmd)" && pset TCHG $i yes
       pset COV $i ""
       if [ "$COV_MODE" != off ]; then
-        D_CV=$(stack_cmds coverage_cmd "$st" "$R/$d"); ask Cv "  Test command with coverage$lbl" "${D_CV:-$Tc}"; pset COV $i "$Cv"
+        D_CV=$(pv coverage_cmd "$(stack_cmds coverage_cmd "$st" "$R/$d")" "$R/$d"); ask Cv "  Test command with coverage$lbl" "${D_CV:-$Tc}"; pset COV $i "$Cv"; newer Cv "$(yget "$R/$d" coverage_cmd)" && pset CCHG $i yes
       fi
     fi
     i=$((i+1))
   done
   if [ "$PROC_DEV" = on ]; then
     D_FEAT=""; for i in $(seq 1 $NPARTS); do d=$(pget DIR $i); [ -f "$R/$d/angular.json" ] && [ -d "$R/$d/src/app/features" ] && D_FEAT="src/app/features/{area}/"; done
+    [ "$PRIOR" = yes ] && D_FEAT=$(yget "$PC" feature_source_pattern)
     ask_yn FEATDOC "Keep a document per feature (docs/features/<area>.md), owed when the agent changes it?" "$([ -n "$D_FEAT" ] && echo yes || echo no)" "Needs a folder-per-feature source layout."
     [ "$FEATDOC" = on ] && ask FEAT "  Feature source pattern ({area} = folder name)" "${D_FEAT:-src/features/{area}/}"
   fi
   note "Architect: write-design, review-design, tech-stack-decision, write-adr, threat-model, with an"
   note "architecture reviewer agent and the design, ADR and threat-model templates."
-  ask_yn PROC_ARCH "Set up the Architect process?" yes
-  ask_yn PROC_PM "Set up the PM / Scrum Master process (sprint-plan, standup, sprint-review, status-report)?" yes
-  ask_yn PROC_OPS "Set up the Release / Ops process (release-plan, go-live-check, incident)?" yes
+  ask_yn PROC_ARCH "Set up the Architect process?" "$(pyn process_arch "$(pyn process_dev yes)")"
+  ask_yn PROC_PM "Set up the PM / Scrum Master process (sprint-plan, standup, sprint-review, status-report)?" "$(pyn process_pm yes)"
+  ask_yn PROC_OPS "Set up the Release / Ops process (release-plan, go-live-check, incident)?" "$(pyn process_ops yes)"
 
   # ================================================================ 6. guardrails
   step "Guardrails for the AI agents (each is optional; the recommendation is on)"
   D_STORY=yes; [ "$PROC_BA" = off ] && [ "$PROC_DEV" = off ] && D_STORY=no
-  ask_yn G_DESTRUCTIVE "Destructive-command guard?" yes "Blocks rm -rf, force-push, history rewrite, DB drop, mass deletes; asks before push, cloud CLIs, migrations."
-  ask_yn G_INTENT "Refuse 'delete the repo / database' prompts?" yes "Stops a catastrophic instruction before the agent starts on it."
-  ask_yn G_STORY "No acceptance criteria -> no AI-generated code?" "$D_STORY" "The agent cannot write source until the work item's story/bug/spike exists. People typing code are never blocked."
+  ask_yn G_DESTRUCTIVE "Destructive-command guard?" "$(pyn guard_destructive yes)" "Blocks rm -rf, force-push, history rewrite, DB drop, mass deletes; asks before push, cloud CLIs, migrations."
+  ask_yn G_INTENT "Refuse 'delete the repo / database' prompts?" "$(pyn guard_intent yes)" "Stops a catastrophic instruction before the agent starts on it."
+  ask_yn G_STORY "No acceptance criteria -> no AI-generated code?" "$(pyn guard_story "$D_STORY")" "The agent cannot write source until the work item's story/bug/spike exists. People typing code are never blocked."
   G_READY=off
-  [ "$G_STORY" = on ] && ask_yn G_READY "Ready gate: code only for a story reviewed READY?" "$([ "$PROC_BA" = on ] && echo yes || echo no)" "The story's Readiness row becomes ready only on a READY verdict from review-artifact."
-  ask_yn G_PCTX "Restate the current work item's rules on every prompt?" yes
-  G_DOC=off; [ -n "$FEAT" ] && ask_yn G_DOC "Feature document owed before the agent's turn ends?" yes
-  ask_yn G_SEC "Security check after every agent edit?" yes "Secrets, keys, weak crypto, injection patterns - caught the moment the agent writes them."
-  ask_yn G_QUAL "Code + security standard at the end of the agent's turn?" yes "Formatter, linter and security check on what the agent touched, before it says it is done."
-  ask_choice GATE "Process gate mode: observe (log only), warn (ask), enforce (refuse)" "$([ "$MODE" = existing ] && echo observe || echo enforce)" observe warn enforce
+  [ "$G_STORY" = on ] && ask_yn G_READY "Ready gate: code only for a story reviewed READY?" "$(pyn ready_gate "$([ "$PROC_BA" = on ] && echo yes || echo no)")" "The story's Readiness row becomes ready only on a READY verdict from review-artifact."
+  ask_yn G_PCTX "Restate the current work item's rules on every prompt?" "$(pyn guard_prompt_context yes)"
+  G_DOC=off; [ -n "$FEAT" ] && ask_yn G_DOC "Feature document owed before the agent's turn ends?" "$(pyn guard_doc yes)"
+  ask_yn G_SEC "Security check after every agent edit?" "$(pyn guard_security_edit yes)" "Secrets, keys, weak crypto, injection patterns - caught the moment the agent writes them."
+  ask_yn G_QUAL "Code + security standard at the end of the agent's turn?" "$(pyn guard_quality yes)" "Formatter, linter and security check on what the agent touched, before it says it is done."
+  ask_choice GATE "Process gate mode: observe (log only), warn (ask), enforce (refuse)" "$(pv gate_mode "$([ "$MODE" = existing ] && echo observe || echo enforce)")" observe warn enforce
+  note "Roles: each person chooses one at aidlc join. architect = everything; dev = all but architecture"
+  note "decisions; qa = test code + documents; ops = CI/CD + deployment files + documents;"
+  note "ba, pm = documents only. You become the architect."
+  D_ROLES=$([ "$MODE" = existing ] && echo warn || echo enforce); [ "$PRIOR" = yes ] && D_ROLES=$(pv role_mode off "$PC")
+  ask_choice ROLES "Per-person roles: off, warn (ask) or enforce (refuse)" "$D_ROLES" off warn enforce
+  ME=$(git -C "$R" config --get user.email 2>/dev/null | tr 'A-Z' 'a-z')
+  ARCHITECTS=$ME
+  [ "$ROLES" != off ] && [ -z "$ME" ] && [ "$PRIOR" = no ] && warn "git user.email is not set, so nobody is listed as architect - set it, then add it to architects: in aidlc.yaml"
 
   # ================================================================ 7. standards
   step "Git, code and security standards"
-  ask_yn STD_GIT "Git standard? (docs/standards/GIT-STANDARD.md, commit-msg hook, PR template)" yes "Branch naming <type>/<ID>-<slug>, Conventional Commits with the work-item id, review rules."
-  ask_yn STD_CODE "Code standard? (CODE-STANDARD.md with a section per stack, .editorconfig, linter/formatter configs)" yes
-  ask_yn STD_SEC "Security standard? (SECURITY-STANDARD.md, project security rules, secret scanning)" yes
-  H_PRE=off; { [ "$STD_CODE" = on ] || [ "$STD_SEC" = on ]; } && ask_yn H_PRE "Pre-commit hook enforcing the code/security standard for everyone?" yes
+  ask_yn STD_GIT "Git standard? (docs/standards/GIT-STANDARD.md, commit-msg hook, PR template)" "$(pyn standard_git yes)" "Branch naming <type>/<ID>-<slug>, Conventional Commits with the work-item id, review rules."
+  ask_yn STD_CODE "Code standard? (CODE-STANDARD.md with a section per stack, .editorconfig, linter/formatter configs)" "$(pyn standard_code yes)"
+  ask_yn STD_SEC "Security standard? (SECURITY-STANDARD.md, project security rules, secret scanning)" "$(pyn standard_security yes)"
+  H_PRE=off; { [ "$STD_CODE" = on ] || [ "$STD_SEC" = on ]; } && ask_yn H_PRE "Pre-commit hook enforcing the code/security standard for everyone?" "$(pyn hook_pre_commit yes)"
   H_MSG=$STD_GIT
-  ask_choice CI "CI provider for the pull-request checks" "${A_CI:-$(detect_ci "$R")}" azure github gitlab none
+  ask_choice CI "CI provider for the pull-request checks" "${A_CI:-$(pv ci_provider "$(detect_ci "$R")" "$PC")}" azure github gitlab none
   DESIGN=off; AIREV=off; AIREV_AGENT=claude
   if [ "$CI" != none ]; then
     note "Design check: a PR touching high_risk_paths must add or cite an ADR or threat model."
-    ask_choice DESIGN "Design check in CI: off, warn or enforce" "$([ "$MODE" = existing ] && echo warn || echo enforce)" off warn enforce
+    ask_choice DESIGN "Design check in CI: off, warn or enforce" "$(pv design_mode "$([ "$MODE" = existing ] && echo warn || echo enforce)" "$PC")" off warn enforce
     note "AI code review: the code-reviewer agent runs headless on each PR; BLOCKER findings fail it."
     note "Needs the team's API key as a CI secret (ANTHROPIC_API_KEY, OPENAI_API_KEY or GEMINI_API_KEY)."
-    ask_choice AIREV "AI code review in CI: off, warn or enforce" warn off warn enforce
+    ask_choice AIREV "AI code review in CI: off, warn or enforce" "$(pv ai_review warn "$PC")" off warn enforce
     if [ "$AIREV" != off ]; then
       D_AA=claude; for a in $AGENTS; do case "$a" in claude|codex|gemini) D_AA=$a; break ;; esac; done
-      ask_choice AIREV_AGENT "  Reviewer CLI in CI" "$D_AA" claude codex gemini
+      ask_choice AIREV_AGENT "  Reviewer CLI in CI" "$(pv ai_review_agent "$D_AA" "$PC")" claude codex gemini
     fi
   fi
 
@@ -583,6 +654,7 @@ cmd_init() {
     jira)      IDRE='[A-Z][A-Z0-9]+-[0-9]+';      SHAPE=no;  P_ID_EXAMPLE=PAY-123 ;;
     dataplane) IDRE='[A-Za-z]+-[0-9]+(-[0-9]+)*'; SHAPE=yes; P_ID_EXAMPLE=E-03-06 ;;
   esac
+  if [ "$PRIOR" = yes ] && ! changed IDS && [ -n "$(yget "$R" id_regex)" ]; then IDRE=$(yget "$R" id_regex); SHAPE=$(pv id_shape_types "$SHAPE"); fi
   if [ "$IN_WS" = on ] || [ "$LAYOUT" = workspace ]; then WORK="aaid_artifacts/implementation"; TPLS="aaid_artifacts/templates"; PLAN="aaid_artifacts/planning"
   else WORK="docs/work"; TPLS="docs/templates"; PLAN="docs/planning"; fi
   P_PROJECT=$PROJECT; P_AGENTS=$AGENTS; P_BRANCH=$BRANCH; P_BRANCH_EXAMPLE="feat/$P_ID_EXAMPLE-refund-api"
@@ -601,6 +673,7 @@ cmd_init() {
   say "  processes   BA=$PROC_BA QA=$PROC_QA Dev=$PROC_DEV Arch=$PROC_ARCH PM=$PROC_PM Ops=$PROC_OPS"
   say "  guardrails  destructive=$G_DESTRUCTIVE intent=$G_INTENT story=$G_STORY prompt=$G_PCTX doc=$G_DOC security=$G_SEC quality=$G_QUAL gate_mode=$GATE"
   say "  standards   git=$STD_GIT code=$STD_CODE security=$STD_SEC pre-commit=$H_PRE ci=$CI trace=$TRACE"
+  say "  roles       role_mode=$ROLES$([ "$ROLES" != off ] && [ "$PRIOR" = no ] && echo " - architect: ${ME:-nobody (git user.email not set)}")"
   say "  enforcement ready_gate=$G_READY design=$DESIGN coverage=$COV_MODE$([ "$COV_MODE" != off ] && echo " (>= $COV_MIN%)") ai_review=$AIREV$([ "$AIREV" != off ] && echo " ($AIREV_AGENT)")"
   if can_ask; then ask_yn GO "Generate these files now?" yes; [ "$GO" = on ] || { say "Nothing written."; rm -rf "$TMPD"; return 0; }; fi
 
@@ -706,6 +779,14 @@ coverage_min: $COV_MIN
 ai_review: $([ "$KIND" = planning ] && echo off || echo "$AIREV")
 ai_review_agent: $AIREV_AGENT
 
+# Roles, one per person: architect | dev | ba | qa | pm | ops, chosen with aidlc join (stored in each
+# clone's git config, never committed). architect = everything; dev = all but ADRs, designs,
+# threat models and this file; qa = test code + documents; ops = CI/CD and deployment files +
+# documents; ba, pm = documents only.
+# role_mode: off | warn | enforce. Only the git emails in architects may take the architect role.
+role_mode: $ROLES
+architects: $ARCHITECTS
+
 # Guardrails (on | off). AIDLC_LOCKED_GUARDS in the environment can force any of them on.
 guard_destructive: $G_DESTRUCTIVE
 guard_intent: $G_INTENT
@@ -765,8 +846,14 @@ feature_doc_path: docs/features/{area}.md
 max_tracked_delete: 20
 protected_paths:
 high_risk_paths: **/Auth/** **/Identity/** **/Tenancy/** **/Migrations/** **/Payments/** **/Crypto/**
-p1_min_acs: $P1_MIN" || true
+p1_min_acs: $P1_MIN" || { [ "$PRIOR" = yes ] && yaml_writeback "$G" "$KIND" "$G_PART"; }
   [ "$DRY" = no ] && [ -f "$G/aidlc.yaml" ] && sed -i.bak '/^$/{N;/^\n$/D}' "$G/aidlc.yaml" 2>/dev/null && rm -f "$G/aidlc.yaml.bak"
+  # Whoever sets the project up is its architect (listed in architects: above).
+  if [ "$ROLES" != off ] && [ -n "$ME" ] && [ "$DRY" = no ] && git -C "$G" rev-parse --git-dir >/dev/null 2>&1 \
+     && [ -z "$(git -C "$G" config --get aidlc.role 2>/dev/null)" ] \
+     && case " $(yget "$G" architects | tr 'A-Z,' 'a-z ') " in *" $ME "*) true ;; *) false ;; esac; then
+    git -C "$G" config aidlc.role architect && add "$G: your role here is architect (you set the project up; teammates choose theirs with aidlc join)"
+  fi
 
   # ---- the engine, vendored
   vendor_files "$G" "$G_STACKS"
@@ -884,6 +971,67 @@ readme_summary() {  # first prose paragraph of <dir>/README.md (no headings, bad
   done
 }
 
+# A re-run on a project already set up: the answers the person CHANGED go into the existing
+# aidlc.yaml (one key at a time, comments and hand edits kept); an answer left at the offered value
+# changes nothing. A switched-off parent also switches off what hangs on it.
+wb() {  # wb <repo> <key> <VAR> [force]
+  if newer "$3" "$(yget "$1" "$2")" || [ -n "${4:-}" ]; then eval "yset \"\$1\" \"\$2\" \"\${$3:-}\""; fi
+}
+yaml_writeback() {  # yaml_writeback <repo> <kind: full|planning> <part index>
+  # parents first, judged before any key is written
+  fba=$(newer PROC_BA "$(yget "$1" process_ba)" && echo y); fqa=$(newer PROC_QA "$(yget "$1" process_qa)" && echo y)
+  fdev=$(newer PROC_DEV "$(yget "$1" process_dev)" && echo y); fst=$(newer G_STORY "$(yget "$1" guard_story)" && echo y)
+  fstd=$({ newer STD_CODE "$(yget "$1" standard_code)" || newer STD_SEC "$(yget "$1" standard_security)"; } && echo y)
+  fgit=$(newer STD_GIT "$(yget "$1" standard_git)" && echo y); cif=$(newer CI "$(yget "$1" ci_provider)" && echo y)
+  for kv in project_name=PROJECT agents=AGENTS tracker=TRACKER connect=CONNECT ado_org=ADO_ORG \
+            ado_project=ADO_PROJECT default_branch=BRANCH process_ba=PROC_BA process_qa=PROC_QA \
+            process_dev=PROC_DEV process_arch=PROC_ARCH process_pm=PROC_PM process_ops=PROC_OPS \
+            gate_mode=GATE guard_destructive=G_DESTRUCTIVE guard_intent=G_INTENT guard_story=G_STORY \
+            guard_prompt_context=G_PCTX guard_security_edit=G_SEC guard_quality=G_QUAL \
+            standard_git=STD_GIT standard_code=STD_CODE standard_security=STD_SEC role_mode=ROLES; do
+    wb "$1" "${kv%%=*}" "${kv#*=}"
+  done
+  wb "$1" p1_min_acs P1_MIN "$fba"
+  wb "$1" trace_mode TRACE "$fqa"; wb "$1" e2e_cmd E2E "$fqa"
+  wb "$1" ready_gate G_READY "$fst"
+  wb "$1" hook_pre_commit H_PRE "$fstd"
+  wb "$1" hook_commit_msg H_MSG "$fgit"
+  wb "$1" guard_doc G_DOC "$(changed FEATDOC && echo y)"
+  wb "$1" feature_source_pattern FEAT "$(changed FEATDOC && echo y)"
+  # roles switched on where nobody is listed yet: the person doing it is the architect
+  [ "$ROLES" != off ] && [ -n "$ME" ] && [ -z "$(yget "$1" architects)" ] && yset "$1" architects "$ME"
+  { changed IDS || [ -n "$A_IDS" ]; } && { yset "$1" id_regex "$IDRE"; yset "$1" id_shape_types "$SHAPE"; }
+  if [ "$2" != planning ]; then
+    wb "$1" ci_provider CI; wb "$1" design_mode DESIGN "$cif"; wb "$1" ai_review AIREV "$cif"
+    wb "$1" ai_review_agent AIREV_AGENT "$cif"
+    wb "$1" coverage_mode COV_MODE "$fdev$fqa"; wb "$1" coverage_min COV_MIN
+  fi
+  if [ "$3" -gt 0 ]; then part_writeback "$1" "$3"
+  else   # a combined root sums its parts: refresh a sum when any part's answer changed
+    any() { _j=1; while [ $_j -le $NPARTS ]; do [ "$(pget "$1" $_j)" = yes ] && return 0; _j=$((_j+1)); done; return 1; }
+    any SCHG && yset "$1" stacks "$G_STACKS"
+    any FCHG && yset "$1" frameworks "$G_FW"
+    if [ "$2" != planning ]; then
+      any BCHG && yset "$1" build_cmd "$G_BUILD"
+      any TCHG && yset "$1" test_cmd "$G_TEST"
+      any CCHG && yset "$1" coverage_cmd "$G_COV"
+    fi
+  fi
+  return 0
+}
+part_writeback() {  # part_writeback <repo> <part index> : the part's own changed answers
+  if [ "$(pget SCHG "$2")" = yes ]; then
+    yset "$1" stacks "$(pget STACKS "$2")"
+    yset "$1" source_extensions "$(stack_union extensions "$(pget STACKS "$2")")"
+    yset "$1" trace_test_globs "$(stack_union test_globs "$(pget STACKS "$2")")"
+  fi
+  [ "$(pget FCHG "$2")" = yes ] && yset "$1" frameworks "$(pget FW "$2")"
+  [ "$(pget BCHG "$2")" = yes ] && yset "$1" build_cmd "$(pget BUILD "$2")"
+  [ "$(pget TCHG "$2")" = yes ] && yset "$1" test_cmd "$(pget TEST "$2")"
+  [ "$(pget CCHG "$2")" = yes ] && yset "$1" coverage_cmd "$(pget COV "$2")"
+  return 0
+}
+
 # A monorepo part: its own small aidlc.yaml (layered over the root's), nested AGENTS.md, tool configs.
 generate_part_overlay() {  # generate_part_overlay <root> <i>
   d=$(pget DIR "$2"); P="$1/$d"; st=$(pget STACKS "$2")
@@ -896,7 +1044,7 @@ build_cmd: $(pget BUILD "$2")
 test_cmd: $(pget TEST "$2")
 coverage_cmd: $(pget COV "$2")
 source_extensions: $(stack_union extensions "$st")
-trace_test_globs: $(stack_union test_globs "$st")" || true
+trace_test_globs: $(stack_union test_globs "$st")" || { [ "$PRIOR" = yes ] && part_writeback "$P" "$2"; }
   write_new "$P/$(ctx_file "$P")" "$(part_agents_md "$2" "$1")" || true
   [ "$STD_CODE" = on ] && stack_files "$P" "$st"
 }
@@ -964,7 +1112,13 @@ gen_git_hooks() {  # gen_git_hooks <repo> <kind>
         grep -v -E "$([ "$STD_CODE" = on ] && [ "$2" != planning ] && echo '^$^' || echo 'code-standard\.sh')" "$FW/standards/pre-commit" \
           | grep -v -E "$([ "$STD_SEC" = on ] && echo '^$^' || echo 'security-check\.sh')" > "$P"; chmod +x "$P"; add "$P"
       fi
-    elif grep -q -E '\.aidlc/hooks|iMark AIDLC' "$P"; then ok "$P already runs the AIDLC standards"
+    elif grep -q -E '\.aidlc/hooks|iMark AIDLC' "$P"; then
+      if grep -q 'role-check' "$P" || [ "$ROLES" = off ]; then ok "$P already runs the AIDLC standards"
+      else
+        [ "$DRY" = no ] && awk '/security-check\.sh --staged/ && !d { print "[ -f \"$H/role-check.sh\" ] && { sh \"$H/role-check.sh\" --staged || FAILED=1; }"; d=1 } { print }' "$P" > "$P.tmp" && mv "$P.tmp" "$P" && chmod +x "$P"
+        grep -q 'H=\.aidlc/hooks' "$P" 2>/dev/null || { [ "$DRY" = no ] && sed -i.bak 's#\$H/role-check\.sh#.aidlc/hooks/role-check.sh#g' "$P" && rm -f "$P.bak"; }
+        add "$P: role check added (review the diff)"
+      fi
     else
       [ "$DRY" = no ] && awk 'BEGIN{ins=0} /^[[:space:]]*exit[[:space:]]/ && !ins { print "# --- iMark AIDLC: code + security standard, fixed point 3 of 4 ---"; print "sh .aidlc/hooks/code-standard.sh --staged || FAILED=1"; print "sh .aidlc/hooks/security-check.sh --staged || FAILED=1"; print ""; ins=1 } { print } END{ if(!ins){ print ""; print "# --- iMark AIDLC: code + security standard, fixed point 3 of 4 ---"; print "sh .aidlc/hooks/code-standard.sh --staged || exit 1"; print "sh .aidlc/hooks/security-check.sh --staged || exit 1" } }' "$P" > "$P.tmp" && mv "$P.tmp" "$P"
       add "$P: AIDLC standards inserted (review the diff)"
@@ -1220,7 +1374,7 @@ yget() {  # yget <repo> <key> : value from <repo>/aidlc.yaml ("" when missing)
 yon() { [ "$(yget "$1" "$2")" != off ]; }   # a switch is on unless aidlc.yaml says off
 # engine_files <repo> : the engine scripts this project needs, from its aidlc.yaml answers.
 engine_files() {
-  E="aidlc-hook.sh aidlc-config.sh issue-type.sh story-gate.sh"   # dispatcher + protected files: always
+  E="aidlc-hook.sh aidlc-config.sh issue-type.sh story-gate.sh role-check.sh"   # dispatcher, protected files, roles: always
   yon "$1" guard_destructive    && E="$E bash-guard.sh"
   yon "$1" guard_intent         && E="$E intent-guard.sh"
   yon "$1" guard_prompt_context && E="$E prompt-gate.sh"
@@ -1399,6 +1553,16 @@ doctor_repo() {
     [ "$AIDLC_DESIGN_MODE" != off ] && [ -z "$AIDLC_HIGH_RISK" ] && warn "design_mode is on but high_risk_paths is empty - nothing is checked"
     [ "$AIDLC_COVERAGE_MODE" != off ] && ok "coverage floor: $AIDLC_COVERAGE_MIN% of lines"
     [ "$AIDLC_AI_REVIEW" != off ] && ok "AI review runs $AIDLC_AI_REVIEW_AGENT in CI - the team's API key must be a secret CI variable"
+    say "Roles"
+    if [ "$AIDLC_ROLE_MODE" = off ]; then warn "role_mode: off - every person may have the agent change anything (role_mode: warn or enforce)"
+    else
+      ok "role_mode: $AIDLC_ROLE_MODE; architects: ${AIDLC_ARCHITECTS:-none listed}"
+      [ -n "$AIDLC_ARCHITECTS" ] || warn "nobody is listed in architects: - nobody can take the architect role"
+      aidlc_role "$D"
+      if [ -n "$AIDLC_ROLE_NOTE" ]; then warn "$AIDLC_ROLE_NOTE"; else ok "your role on this PC: $AIDLC_ROLE"; fi
+      [ -f "$D/.aidlc/hooks/role-check.sh" ] || warn ".aidlc/hooks/role-check.sh is missing - run aidlc sync"
+      [ -f "$D/.githooks/pre-commit" ] && ! grep -q role-check "$D/.githooks/pre-commit" && warn ".githooks/pre-commit does not run the role check - re-run aidlc init (it adds it)"
+    fi
   fi
 
   say "Standards and context"
@@ -1932,6 +2096,134 @@ metrics_report() {
   fi
 }
 
+# ======================================================================== join
+# A teammate on a project someone already set up and committed: everything the project needs is in
+# the repository. This sets up THIS PC only - git hooks, the agents' one-time approvals, the
+# person's own sign-in, a self-test - and never writes a project file.
+project_repos() {  # project_repos <root> : repos = the root + every cloned part (workspace); missing = the rest
+  repos=$1; missing=""
+  if [ "$(yget "$1" repo_role)" = planning ]; then
+    for p in $(yget "$1" parts); do
+      if [ -d "$1/${p%%=*}/.git" ]; then repos="$repos $1/${p%%=*}"; else missing="$missing ${p%%=*}"; fi
+    done
+  fi
+}
+ROLES_ALL="architect dev ba qa pm ops"
+is_architect() {  # is_architect <root> : this person's git email is in aidlc.yaml architects
+  _e=$(git -C "$1" config --get user.email 2>/dev/null | tr 'A-Z' 'a-z')
+  [ -n "$_e" ] && case " $(yget "$1" architects | tr 'A-Z,' 'a-z ') " in *" $_e "*) true ;; *) false ;; esac
+}
+role_set() {  # role_set <root> <role> : this person's role in the root and every cloned part
+  case " $ROLES_ALL " in *" $2 "*) ;; *) bad "'$2' is not a role - choose one of: $ROLES_ALL"; return 1 ;; esac
+  if [ "$2" = architect ] && ! is_architect "$1"; then
+    bad "$(git -C "$1" config --get user.email 2>/dev/null || echo 'your git email (not set)') is not in aidlc.yaml architects - an architect adds you there by PR, then run: aidlc role architect"
+    return 1
+  fi
+  project_repos "$1"
+  for r in $repos; do git -C "$r" config aidlc.role "$2"; done
+  add "your role in $(yget "$1" project_name): $2 (this PC; change it with: aidlc role <role>)"
+}
+role_scope() {
+  case "$1" in
+    architect) echo "everything, including ADRs, designs, threat models and aidlc.yaml" ;;
+    dev) echo "code, tests and documents; not architecture decisions" ;;
+    qa) echo "test code and documents (test plans, bugs, sign-offs); not product code" ;;
+    ops) echo "CI/CD and deployment files (pipelines, Docker, IaC, Helm/K8s) and documents; not code" ;;
+    *) echo "documents only (requirements, stories, plans, reports); no code" ;;
+  esac
+}
+join_role() {  # join_role <root> <--role value or empty>
+  say ""; say "Your role in this project:"
+  if [ "$(yget "$1" role_mode)" = off ] || [ -z "$(yget "$1" role_mode)" ]; then
+    ok "roles are off in this project (role_mode in aidlc.yaml) - nothing to choose"; return 0
+  fi
+  cur=$(git -C "$1" config --get aidlc.role 2>/dev/null)
+  if [ -n "$2" ]; then role_set "$1" "$2"; return; fi
+  offer="dev ba qa pm ops"; is_architect "$1" && offer="architect $offer"
+  if can_ask; then
+    for r in $offer; do note "$(printf '%-9s' "$r") $(role_scope "$r")"; done
+    is_architect "$1" || note "(architect: only for the git emails in aidlc.yaml architects)"
+    ask_choice JR "Your role" "${cur:-dev}" $offer
+    role_set "$1" "$JR"
+  elif [ -n "$cur" ]; then ok "your role: $cur - $(role_scope "$cur")"
+  else warn "no role chosen - you count as a developer until you run: aidlc role <$(printf '%s' "$offer" | tr ' ' '|')>"; fi
+}
+
+# aidlc role [<role>] [dir] : show this person's role, or choose it
+cmd_role() {
+  D=.; NEWR=""
+  for a in "$@"; do
+    case "$a" in
+      -*) die "unknown option $a" ;;
+      architect|dev|ba|qa|pm|ops) NEWR=$a ;;
+      *) [ -d "$a" ] || die "'$a' is not a role ($ROLES_ALL) or a folder"; D=$a ;;
+    esac
+  done
+  D=$(cd "$D" && pwd)
+  top=$(git -C "$D" rev-parse --show-toplevel 2>/dev/null) || die "$D is not in a git repository"
+  # a workspace part: its role follows the planning root above it
+  [ -f "$top/../aidlc.yaml" ] && [ "$(yget "$top/.." repo_role)" = planning ] && top=$(cd "$top/.." && pwd)
+  [ -f "$top/aidlc.yaml" ] || die "$top has no aidlc.yaml - the project is not set up (aidlc init)"
+  R=$top
+  if [ -n "$NEWR" ]; then role_set "$top" "$NEWR"; [ "$FAILS" -eq 0 ]; return; fi
+  rm_=$(yget "$top" role_mode); cur=$(git -C "$top" config --get aidlc.role 2>/dev/null)
+  say "role_mode: ${rm_:-off}   architects: $(yget "$top" architects)"
+  if [ -n "$cur" ]; then say "your role: $cur - $(role_scope "$cur")"
+  else say "your role: not chosen (you count as a developer). Choose: aidlc role <$(printf '%s' "$ROLES_ALL" | tr ' ' '|')>"; fi
+  [ "$cur" = architect ] && ! is_architect "$top" && say "note: your git email is not in architects, so you count as a developer"
+  return 0
+}
+
+cmd_join() {
+  D=.; JNOTEST=no; JROLE=""
+  while [ $# -gt 0 ]; do
+    case "$1" in --no-test|--no) JNOTEST=yes ;; --role) JROLE=${2:-}; shift ;; -*) die "unknown option $1" ;; *) D=$1 ;; esac; shift
+  done
+  [ -d "$D" ] || die "$D is not a directory"; D=$(cd "$D" && pwd); R=$D
+  [ -f "$D/aidlc.yaml" ] || die "$D has no aidlc.yaml - the project is not set up yet. Whoever sets it up runs: aidlc init $D"
+  (: < /dev/tty) 2>/dev/null && TTY=/dev/tty
+  say "aidlc $VERSION - join $(yget "$D" project_name) on this PC (the project's files are not changed)"
+
+  project_repos "$D"
+
+  say ""; say "Git hooks (commit checks run for everyone, whatever editor or agent):"
+  for r in $repos; do
+    nm=$([ "$r" = "$D" ] && echo "$(basename "$D")" || echo "${r#"$D"/}/")
+    if ! git -C "$r" rev-parse --git-dir >/dev/null 2>&1; then warn "$nm is not a git repository - clone the project instead of copying it"
+    elif [ ! -d "$r/.githooks" ]; then ok "$nm: the project has no git hooks"
+    elif [ "$(git -C "$r" config --get core.hooksPath 2>/dev/null)" = .githooks ]; then ok "$nm: git hooks already on"
+    else git -C "$r" config core.hooksPath .githooks && add "$nm: git hooks on (core.hooksPath .githooks)"; fi
+  done
+  for m in $missing; do warn "$m/ is not cloned yet - clone its repository into $m/, then run aidlc join again"; done
+  join_role "$D" "$JROLE"
+  project_repos "$D"
+
+  say ""; say "AI agents this project uses (each finds its config in the repository):"
+  for a in $(yget "$D" agents); do
+    case "$a" in
+      claude)  f=.claude/settings.json; c=claude; t="Claude Code: nothing to do - it reads $f" ;;
+      gemini)  f=.gemini/settings.json; c=gemini; t="Gemini CLI: approve the project hooks when Gemini first asks" ;;
+      codex)   f=.codex/hooks.json;     c=codex;  t="Codex: trust the project when asked, then run /hooks and approve the AIDLC hooks" ;;
+      cursor)  f=.cursor/hooks.json;    c="";     t="Cursor: nothing to do$(case "$(uname -s 2>/dev/null)" in MINGW*|MSYS*|CYGWIN*) echo " - on Windows, sh --version must work in PowerShell (Git's bin folder on PATH)" ;; esac)" ;;
+      copilot) f=.github/hooks/aidlc.json; c=""; t="GitHub Copilot: CLI nothing to do; the cloud agent uses $f once it is on the default branch" ;;
+      *) continue ;;
+    esac
+    for r in $repos; do [ "$(yget "$D" repo_role)" = planning ] && [ "$r" = "$D" ] && [ "$repos" != "$D" ] && continue
+      grep -q 'aidlc-hook' "$r/$f" 2>/dev/null || bad "$a: $([ "$r" = "$D" ] || echo "${r#"$D"/}/")$f is missing - pull the latest $(yget "$D" default_branch), or ask whoever set the project up to run aidlc init and commit"
+    done
+    if [ -n "$c" ] && ! command -v "$c" >/dev/null 2>&1; then ok "$t (no $c command on PATH: fine if you use it from an editor)"; else ok "$t"; fi
+  done
+
+  say ""
+  if [ "$(yget "$D" tracker)" = none ]; then ok "no tracker in aidlc.yaml - nothing to sign in to beyond git"
+  else connect_report "$D"; fi
+
+  if [ "$JNOTEST" = no ]; then say ""; say "Self-test (skip with --no-test):"; cmd_selftest "$D" || true; fi
+  say ""; say "Result: $FAILS failing, $WARNS to fix"
+  [ "$FAILS" -eq 0 ] && say "Done. Open your AI agent in $D and work as usual - the guardrails run by themselves."
+  [ "$FAILS" -eq 0 ]
+}
+
 sync_one() {
   WF_PLUGINS="core"
   for k in ba qa dev arch pm ops; do
@@ -1952,8 +2244,10 @@ case "${1:-}" in
   sync)    shift; cmd_sync "$@" ;;
   selftest) shift; cmd_selftest "$@" ;;
   connect)  shift; cmd_connect "$@" ;;
+  join)     shift; cmd_join "$@" ;;
+  role)     shift; cmd_role "$@" ;;
   metrics)  shift; cmd_metrics "$@" ;;
   policy)   shift; cmd_policy "$@" ;;
   version|--version|-v) say "$VERSION" ;;
-  *) sed -n '2,36p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
+  *) sed -n '2,41p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
 esac

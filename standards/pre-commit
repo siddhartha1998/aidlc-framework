@@ -42,6 +42,9 @@ if [ -n "$CODE" ]; then
   }
 fi
 
+# --- roles: what this person may commit (aidlc.yaml role_mode; aidlc join chooses the role) ---
+[ -f "$H/role-check.sh" ] && { sh "$H/role-check.sh" --staged || FAILED=1; }
+
 # --- security standard: every staged file (a secret pasted into a doc is still a leak) ---
 sh "$H/security-check.sh" --staged || FAILED=1
 

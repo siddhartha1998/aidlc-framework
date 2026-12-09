@@ -25,7 +25,8 @@ The argument (or the person's message) is one of three things:
 
 1. **A work-item id** (it matches `id_regex`) → go to step 4.
 2. **A role and an intent** ("I'm QA and the sprint starts tomorrow") → go to step 3.
-3. **Nothing** → ask two questions, and only these two:
+3. **Nothing** → if the prompt context names the person's role ("Your role on this PC: ..."),
+   use it and ask only the second question. Otherwise ask two questions, and only these two:
    - Which role are you working as today? (BA / Product Owner, Architect, Tech Lead, Developer,
      QA, PM / Scrum Master, Release / Ops)
    - What are you about to do, or what just happened?
