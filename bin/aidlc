@@ -20,6 +20,8 @@
 #   aidlc sync   <dir>          refresh the vendored engine (.aidlc/) to this framework version
 #   aidlc policy <outdir>       org-wide (machine-level) lock + hook files per agent, for Platform to deploy
 #                [--agents a,b] [--lock "guard ..."] [--min-gate enforce] [--home <framework path>]
+#   aidlc path                  make `aidlc` a command in every shell on this PC (cmd, PowerShell,
+#                               Git Bash, bash, zsh); the installers and .aidlc/aidlc run it
 #   aidlc version
 #
 # init is a wizard in seven steps, in SDLC order:
@@ -935,7 +937,7 @@ p1_min_acs: $P1_MIN" || { [ "$PRIOR" = yes ] && yaml_writeback "$G" "$KIND" "$G_
 
   # ---- .gitattributes: the vendored engine and git hooks must stay LF on every PC
   if ! grep -q '^\.aidlc/\*\* text eol=lf' "$G/.gitattributes" 2>/dev/null; then
-    [ "$DRY" = no ] && printf '\n# iMark AIDLC: POSIX sh scripts must keep LF line endings on every OS\n.aidlc/** text eol=lf\n.githooks/* text eol=lf\n.aidlc/hooks/*.ps1 text eol=crlf\n' >> "$G/.gitattributes"
+    [ "$DRY" = no ] && printf '\n# iMark AIDLC: POSIX sh scripts must keep LF line endings on every OS\n.aidlc/** text eol=lf\n.githooks/* text eol=lf\n.aidlc/hooks/*.ps1 text eol=crlf\n.aidlc/*.cmd text eol=crlf\n' >> "$G/.gitattributes"
     add "$G/.gitattributes: LF for .aidlc/ and .githooks/"
   fi
 
@@ -1399,6 +1401,15 @@ vendor_files() {  # vendor_files <repo> [stacks]  (WF_PLUGINS selects the workfl
   # Only the engine scripts this project's answers need (aidlc.yaml), and only the adapters of
   # its agents. Switching a guardrail on later: change aidlc.yaml, then aidlc sync.
   for f in $(engine_files "$V"); do [ -f "$HOOKS/$f" ] && cp "$HOOKS/$f" "$V/.aidlc/hooks/"; done
+  # .aidlc/aidlc (+ .cmd): run aidlc from the project right after cloning; installs the framework
+  # on a PC that does not have it. The framework URL is written without any credentials.
+  url=$(git -C "$FW" remote get-url origin 2>/dev/null | sed 's#://[^/@]*@#://#')
+  case $url in https://*|ssh://*|git@*) ;; *) url=https://github.com/siddhartha1998/aidlc-framework.git ;; esac
+  sed "s#@REPO@#$url#" "$HOOKS/project-launcher.sh" > "$V/.aidlc/aidlc"; chmod +x "$V/.aidlc/aidlc" 2>/dev/null
+  cp "$FW/bin/aidlc.cmd" "$V/.aidlc/aidlc.cmd"
+  if grep -q '^\.aidlc/\*\* text eol=lf' "$V/.gitattributes" 2>/dev/null && ! grep -q '^\.aidlc/\*\.cmd' "$V/.gitattributes"; then
+    printf '.aidlc/*.cmd text eol=crlf\n' >> "$V/.gitattributes"
+  fi
   for a in $(yget "$V" agents); do
     ensure "agents/$a"
     [ -f "$FW/agents/$a/adapter.sh" ] && cp "$FW/agents/$a/adapter.sh" "$V/.aidlc/hooks/adapters/$a.sh"
@@ -1482,6 +1493,8 @@ doctor_repo() {
     miss=""; for f in $(engine_files "$D"); do [ -f "$D/.aidlc/hooks/$f" ] || miss="$miss $f"; done
     [ -z "$miss" ] && ok "every switched-on guardrail has its script" || bad "missing for switched-on guardrails:$miss - run: aidlc sync $D"
     for a in $AIDLC_AGENTS; do [ -f "$D/.aidlc/hooks/adapters/$a.sh" ] || bad "no adapter for agent $a - run: aidlc sync $D"; done
+    [ -f "$D/.aidlc/aidlc" ] && [ -f "$D/.aidlc/aidlc.cmd" ] && ok "teammates can run .aidlc/aidlc right after cloning" \
+      || warn "no .aidlc/aidlc launcher (teammates then install the framework by hand) - run: aidlc sync $D"
   else bad ".aidlc/ not vendored - run: aidlc init (or aidlc sync)"; fi
   command -v sh >/dev/null 2>&1 && ok "sh available" || bad "sh not found on PATH - install Git for Windows; Cursor and Gemini run hooks with sh"
 
@@ -2149,6 +2162,50 @@ join_role() {  # join_role <root> <--role value or empty>
   else warn "no role chosen - you count as a developer until you run: aidlc role <$(printf '%s' "$offer" | tr ' ' '|')>"; fi
 }
 
+# aidlc path : make `aidlc` a command in every shell of this user, once per PC.
+#   bash/zsh (macOS, Linux, Git Bash): a PATH line in the shell's startup files.
+#   Windows (cmd, PowerShell, and Git Bash too): this framework's bin\ in the user PATH. bin\ holds
+#   aidlc.cmd (cmd and PowerShell pick it) beside the sh script `aidlc` (Git Bash picks that).
+# Idempotent. AIDLC_PATH_WINDOWS=no skips the Windows user PATH (tests).
+cmd_path() {
+  B="$FW/bin"
+  say "Make 'aidlc' a command on this PC ($B)"
+  chmod +x "$B/aidlc" 2>/dev/null
+  for rc in "$HOME/.bashrc" "$HOME/.bash_profile" "$HOME/.zshrc" "$HOME/.profile"; do
+    case $rc in
+      */.bashrc) ;;                                                    # always: bash, Git Bash
+      */.zshrc) [ -f "$rc" ] || [ "${SHELL##*/}" = zsh ] || [ "$(uname -s)" = Darwin ] || continue ;;
+      *) [ -f "$rc" ] || continue ;;                                   # only if the person has one
+    esac
+    if grep -qF "$B" "$rc" 2>/dev/null; then ok "$rc: already has it"; continue; fi
+    printf '\n# iMark AIDLC: the aidlc command\nexport PATH="%s:$PATH"\n' "$B" >> "$rc" && add "$rc: PATH line"
+  done
+  case "$(uname -s)" in
+    MINGW*|MSYS*|CYGWIN*)
+      if [ "${AIDLC_PATH_WINDOWS:-yes}" = no ]; then ok "Windows user PATH: skipped (AIDLC_PATH_WINDOWS=no)"
+      elif ! command -v powershell.exe >/dev/null 2>&1; then warn "Windows user PATH: powershell.exe not found - add $B to PATH by hand"
+      else
+        W=$(cygpath -w "$B" 2>/dev/null || printf '%s' "$B")
+        # Read and write the raw registry value: keeps %VARIABLES% in the PATH unexpanded, then
+        # a no-op user variable write tells open programs (Explorer, new terminals) to reload it.
+        # The script goes on stdin (Git Bash rewrites path-like arguments), one statement per line.
+        r=$(AIDLC_BIN="$W" powershell.exe -NoProfile -NonInteractive -Command - 2>/dev/null <<'PS' | tr -d '\r'
+$aidlcBin = $env:AIDLC_BIN; $envKey = Get-Item "HKCU:\Environment"
+$userPath = [string]$envKey.GetValue("Path", "", [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+if (($userPath -split ";") -contains $aidlcBin) { "already" } else { New-ItemProperty -Path "HKCU:\Environment" -Name Path -Value (($userPath.TrimEnd(";") + ";" + $aidlcBin).TrimStart(";")) -PropertyType ExpandString -Force | Out-Null; [Environment]::SetEnvironmentVariable("AIDLC_HOME", (Split-Path $aidlcBin -Parent), "User"); "added" }
+PS
+)
+        case $r in
+          already) ok "Windows user PATH: already has it (cmd, PowerShell)" ;;
+          added)   add "Windows user PATH: $W (cmd, PowerShell)" ;;
+          *)       warn "Windows user PATH: could not change it - add $W to PATH by hand" ;;
+        esac
+      fi ;;
+  esac
+  say ""
+  say "Open a NEW terminal (restart VS Code for its terminals), then:  aidlc version"
+}
+
 # aidlc role [<role>] [dir] : show this person's role, or choose it
 cmd_role() {
   D=.; NEWR=""
@@ -2245,9 +2302,10 @@ case "${1:-}" in
   selftest) shift; cmd_selftest "$@" ;;
   connect)  shift; cmd_connect "$@" ;;
   join)     shift; cmd_join "$@" ;;
+  path)     cmd_path ;;
   role)     shift; cmd_role "$@" ;;
   metrics)  shift; cmd_metrics "$@" ;;
   policy)   shift; cmd_policy "$@" ;;
   version|--version|-v) say "$VERSION" ;;
-  *) sed -n '2,41p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
+  *) sed -n '2,43p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
 esac

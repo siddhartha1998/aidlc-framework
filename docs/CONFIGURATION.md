@@ -225,7 +225,7 @@ BLOCK@@*.cs@@@@LegacyCrypto\.@@Use the platform crypto service
 ## 11. A complete example
 
 ```yaml
-# aidlc.yaml - written by aidlc init 0.5.0. The agent cannot edit this file; change it by PR.
+# aidlc.yaml - written by aidlc init 0.5.1. The agent cannot edit this file; change it by PR.
 project_name: fewa-gateway
 stacks: dotnet node
 agents: claude codex cursor

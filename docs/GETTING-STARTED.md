@@ -32,40 +32,47 @@ Day-to-day work for every role is Part F.
 
 ### A2. Install the framework, lightweight (setup person only)
 
-Teammates do **not** need this: once a project is set up, everything it needs is inside the
-project (`.aidlc/`). The framework is only needed to **set up**, **check** or **upgrade** a
-project.
+Teammates can skip this: a project that is set up carries its own launcher, `.aidlc/aidlc`,
+which installs the framework the first time it runs (Part E).
 
-Install it once per PC. This downloads **only the core** — the `aidlc` command, the guardrail
-engine and the stack index, a few hundred KB. When you run `aidlc init`, it fetches just the
-parts your project chooses (your AI agent, your stack, your processes, your CI) and nothing else.
-
-```sh
-# macOS / Linux / Git Bash on Windows  ->  installs into ~/.aidlc
-git clone --depth 1 --branch v0.5.0 --sparse https://github.com/siddhartha1998/aidlc-framework.git ~/.aidlc \
-  && git -C ~/.aidlc sparse-checkout set bin engine context stacks/common
-```
+Install it once per PC with one command. It downloads **only the core** (the `aidlc` command,
+the guardrail engine and the stack index, a few hundred KB) into `~/.aidlc`, and **makes `aidlc`
+a command** in every shell. When you run `aidlc init`, it fetches just the parts your project
+chooses (your AI agent, your stack, your processes, your CI) and nothing else.
 
 ```powershell
-# Windows PowerShell  ->  installs into %USERPROFILE%\.aidlc
-git clone --depth 1 --branch v0.5.0 --sparse https://github.com/siddhartha1998/aidlc-framework.git $HOME\.aidlc
-git -C $HOME\.aidlc sparse-checkout set bin engine context stacks/common
+# Windows (PowerShell)  ->  %USERPROFILE%\.aidlc; `aidlc` then works in cmd, PowerShell and Git Bash
+irm https://raw.githubusercontent.com/siddhartha1998/aidlc-framework/v0.5.1/install.ps1 | iex
 ```
 
-(Or run the repository's `install.sh` / `install.ps1`, which do the same and print the next
-step.) Git uses your normal Azure DevOps login. Maintainers who change the framework clone it in
-full instead (`git clone <url>`), which works the same way.
+```sh
+# macOS / Linux / Git Bash  ->  ~/.aidlc; `aidlc` then works in bash and zsh (on Windows also cmd and PowerShell)
+curl -fsSL https://raw.githubusercontent.com/siddhartha1998/aidlc-framework/v0.5.1/install.sh | sh
+```
 
-### A3. Make `aidlc` a command (optional, recommended)
+Git uses your normal login. Maintainers who change the framework clone it in full instead
+(`git clone <url>`) and run `sh bin/aidlc path` in it once.
 
-| Shell | Add this | Then run |
+### A3. Check the `aidlc` command
+
+**Open a new terminal** (in VS Code: restart VS Code, its terminals keep the old PATH) and run
+`aidlc version`. It prints `0.5.1`.
+
+How it works: the installer runs `aidlc path`, which puts the framework's `bin` folder on PATH:
+on Windows in your user PATH (cmd and PowerShell run `aidlc.cmd` from it, Git Bash runs the
+`aidlc` script), and on macOS/Linux/Git Bash in `~/.bashrc` / `~/.zshrc`. Running it again
+changes nothing. If you installed by hand with `git clone`, run it yourself once:
+
+```sh
+sh ~/.aidlc/bin/aidlc path                     # Git Bash / macOS / Linux
+%USERPROFILE%\.aidlc\bin\aidlc.cmd path        # cmd   (PowerShell: & "$HOME\.aidlc\bin\aidlc.cmd" path)
+```
+
+| You see | Meaning | Fix |
 |---|---|---|
-| Git Bash / bash / zsh | `alias aidlc='sh ~/.aidlc/bin/aidlc'` to `~/.bashrc` or `~/.zshrc` | `aidlc version` |
-| PowerShell | `Set-Alias aidlc $HOME\.aidlc\bin\aidlc.cmd` to your `$PROFILE` | `aidlc version` |
-| cmd | add `%USERPROFILE%\.aidlc\bin` to PATH | `aidlc version` |
-
-It should print `0.5.0`. The rest of this page writes `aidlc`; without the alias use
-`sh ~/.aidlc/bin/aidlc` (or `%USERPROFILE%\.aidlc\bin\aidlc.cmd`).
+| `'aidlc' is not recognized` / `command not found` | the terminal was opened before the install | open a new terminal (restart VS Code) |
+| `The system cannot find the path specified` for `%USERPROFILE%\.aidlc\bin\aidlc.cmd` | the framework is not installed in that folder on this PC | run the install command above; `dir %USERPROFILE%\.aidlc\bin` must list `aidlc.cmd` |
+| `Git for Windows was not found` | there is no `sh` | install Git for Windows (A1) |
 
 > **Use Git Bash (or the macOS/Linux terminal) for `aidlc init`.** The wizard needs an
 > interactive terminal to ask its questions. If it cannot find one it says so and uses the
@@ -208,7 +215,8 @@ there, raise `ai_review` to `enforce` so that BLOCKER findings fail the PR.
 
 ### C6. Tell the team
 
-Share Part E of this page. For an existing project, plan to move `gate_mode` from `observe` to
+Share Part E of this page; for most people it comes down to: clone, then `.aidlc\aidlc join`
+(cmd/PowerShell) or `sh .aidlc/aidlc join` (Git Bash, macOS, Linux). For an existing project, plan to move `gate_mode` from `observe` to
 `warn` to `enforce` over the next sprints ([ADOPTION.md §3](ADOPTION.md#3-existing-project-brownfield)).
 
 ---
@@ -273,12 +281,22 @@ claude mcp add --scope local azure-devops -- cmd /c npx -y @azure-devops/mcp <or
 and belongs to the whole team. (If you do, init notices the existing `aidlc.yaml` and offers to
 join instead. Nothing is overwritten either way.)
 
-**With the framework installed (A2), one command does steps 2-5:**
+**Clone, then one command.** Nothing to install first: the project carries a launcher,
+`.aidlc/aidlc`. On a PC without the framework it installs it (a small git clone into `~/.aidlc`,
+at the project's version, with your normal git login) and makes `aidlc` a command, then runs it.
 
 ```sh
 git clone <project url>
-aidlc join <project>       # git hooks on, your role, agent checks, your own sign-in, self-test
+cd <project>
+.aidlc\aidlc join          # cmd or PowerShell
+sh .aidlc/aidlc join       # Git Bash, macOS, Linux
 ```
+
+`join` turns on the git hooks, asks your role, checks your agents, signs you in and runs the
+self-test (steps 2-5 below). From the next terminal on, `aidlc` works anywhere.
+
+(Git never runs anything from a repository while cloning, on purpose: a clone could otherwise
+run code on your PC. So the first command after cloning is the launcher.)
 
 It asks for your **role**: dev, BA, QA, PM or Ops, and architect only if your git email is in
 `aidlc.yaml` `architects:`. The role decides what your AI agent may change: QA writes test code
@@ -366,11 +384,11 @@ Branch names carry the work item: `feat/12345-refund-api`, `fix/BUG-0007-login-l
 When Platform releases a new version:
 
 ```sh
-git -C ~/.aidlc fetch --depth 1 origin v0.5.0 && git -C ~/.aidlc checkout -q FETCH_HEAD   # the new tag
+git -C ~/.aidlc fetch --depth 1 origin v0.5.1 && git -C ~/.aidlc checkout -q FETCH_HEAD   # the new tag
 cd path/to/your-project
 aidlc sync .              # refreshes .aidlc/ (engine, stacks, workflows) to the new version
 aidlc doctor .
-git add .aidlc && git commit -m "chore: imark-aidlc 0.5.0"
+git add .aidlc && git commit -m "chore: imark-aidlc 0.5.1"
 ```
 
 **Changing the setup** (add an agent, switch on a gate, change CI): the tech lead runs

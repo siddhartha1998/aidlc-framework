@@ -10,13 +10,14 @@
 #
 # Settings (environment variables):
 #   AIDLC_REPO   git URL of the framework   (default: iMark's Azure DevOps repository)
-#   AIDLC_REF    tag or branch to install    (default: v0.5.0)
+#   AIDLC_REF    tag or branch to install    (default: v0.5.1)
 #   AIDLC_HOME   where to install            (default: ~/.aidlc)
+#   AIDLC_NO_PATH=1  do not put `aidlc` on PATH
 # Uses your normal git login (Git Credential Manager), so no token handling here.
 
 set -u
 REPO=${AIDLC_REPO:-https://github.com/siddhartha1998/aidlc-framework.git}
-REF=${AIDLC_REF:-v0.5.0}
+REF=${AIDLC_REF:-v0.5.1}
 DIR=${AIDLC_HOME:-$HOME/.aidlc}
 BASE="bin engine context stacks/common"
 
@@ -38,8 +39,8 @@ fi
 echo ""
 echo "Installed: $(sh "$DIR/bin/aidlc" version)  ($(du -sk "$DIR" 2>/dev/null | cut -f1) KB on disk)"
 echo ""
-echo "Add the command to your shell (once):"
-echo "  echo \"alias aidlc='sh $DIR/bin/aidlc'\" >> ~/.bashrc      # Git Bash / bash"
-echo "  echo \"alias aidlc='sh $DIR/bin/aidlc'\" >> ~/.zshrc       # zsh (macOS)"
+# Make `aidlc` a command in every shell (bash/zsh startup files; on Windows also the user PATH,
+# so cmd and PowerShell find it). AIDLC_NO_PATH=1 skips it.
+[ "${AIDLC_NO_PATH:-}" = 1 ] || sh "$DIR/bin/aidlc" path
 echo ""
-echo "Then, in a project:  aidlc init ."
+echo "Then, in a project:  aidlc init .      (a teammate on a project already set up:  aidlc join .)"

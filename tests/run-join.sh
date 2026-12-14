@@ -86,6 +86,25 @@ expect "join: not set up -> says who runs init" 2 "not set up yet" sh "$A" join 
 expect "init on a set-up project without a terminal re-runs" 0 "current answers" sh "$A" init "$R" --no-test
 
 echo "-- monorepo" >&2
+# ================================================================ 2b. aidlc on PATH, .aidlc/aidlc launcher
+echo "-- path + launcher" >&2
+R="$T/single"
+has   "launcher: .aidlc/aidlc"     "$R/.aidlc/aidlc"
+has   "launcher: .aidlc/aidlc.cmd" "$R/.aidlc/aidlc.cmd"
+grepf "launcher: framework URL"    '^REPO=\$\{AIDLC_REPO:-(https|ssh)://|^REPO=\$\{AIDLC_REPO:-git@' "$R/.aidlc/aidlc"
+if grep '^REPO=' "$R/.aidlc/aidlc" | grep -q '://[^/]*@'; then no_ "launcher: no credentials in the URL"; else ok_; fi
+grepf "launcher: .cmd stays CRLF"  '^\.aidlc/\*\.cmd text eol=crlf' "$R/.gitattributes"
+expect "launcher: runs the installed framework" 0 "^$(cat "$FW/VERSION" | tr -d '\r')\$" env AIDLC_HOME="$FW" sh "$R/.aidlc/aidlc" version
+H="$T/home"; mkdir -p "$H"
+expect "path: adds a PATH line"     0 "\.bashrc: PATH line" env HOME="$H" AIDLC_PATH_WINDOWS=no sh "$A" path
+expect "path: second run is a no-op" 0 "\.bashrc: already has it" env HOME="$H" AIDLC_PATH_WINDOWS=no sh "$A" path
+[ "$(grep -c "$FW/bin" "$H/.bashrc")" = 1 ] && ok_ || no_ "path: exactly one PATH line" "$(cat "$H/.bashrc")"
+rm -f "$R/.aidlc/aidlc" "$R/.aidlc/aidlc.cmd"
+expect "doctor: missing launcher -> warn" 0 "no \.aidlc/aidlc launcher" sh "$A" doctor "$R"
+sh "$A" sync "$R" >/dev/null 2>&1
+has "sync: puts the launcher back" "$R/.aidlc/aidlc.cmd"
+git -C "$R" diff --quiet -- .aidlc/aidlc .aidlc/aidlc.cmd .gitattributes && ok_ || no_ "sync: launcher identical to the committed one" "$(git -C "$R" diff --stat -- .aidlc/aidlc .aidlc/aidlc.cmd .gitattributes)"
+
 # ================================================================ 3. monorepo
 R="$T/mono"; mkdir -p "$R/backend" "$R/frontend"; git -C "$R" init -q; git -C "$R" symbolic-ref HEAD refs/heads/main
 echo '<Project Sdk="Microsoft.NET.Sdk"></Project>' > "$R/backend/Api.csproj"; echo '{"name":"web"}' > "$R/frontend/package.json"

@@ -3,6 +3,20 @@
 All notable changes to imark-aidlc. Versions follow [semver](https://semver.org): a project
 bumps its pinned version deliberately with `aidlc sync`.
 
+## 0.5.1 — `aidlc` is a command everywhere; teammates need nothing installed
+
+- **One-line install puts `aidlc` on PATH.** `install.ps1` and `install.sh` now run the new
+  `aidlc path`: on Windows the framework's `bin` goes into the user PATH (cmd and PowerShell run
+  `aidlc.cmd`, Git Bash runs the script; `%VARIABLES%` in the PATH are kept), on macOS/Linux/Git
+  Bash a PATH line goes into `~/.bashrc` / `~/.zshrc`. Idempotent. `AIDLC_NO_PATH=1` skips it.
+  No more aliases or `$PROFILE` edits (GETTING-STARTED A2/A3).
+- **Project launcher `.aidlc/aidlc` (+ `aidlc.cmd`).** `init` and `sync` write it into every
+  project. Right after cloning, a teammate runs `.aidlc\aidlc join` (cmd/PowerShell) or
+  `sh .aidlc/aidlc join`; on a PC without the framework it installs it at the project's version
+  and puts `aidlc` on PATH first. The framework URL is written without credentials.
+  `.gitattributes` keeps `.aidlc/*.cmd` CRLF. `doctor` warns when a project has no launcher
+  (run `aidlc sync`).
+
 ## 0.5.0 — roles per person, teammates join, re-running init is safe
 
 **Added: roles, one per person** (`role_mode: off | warn | enforce`, `architects:`; [docs/ROLES.md](docs/ROLES.md))
