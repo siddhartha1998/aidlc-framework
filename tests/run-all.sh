@@ -2,6 +2,8 @@
 # run-all.sh — every framework test, self-contained (builds its own fixtures in a temp dir).
 # Run before tagging a release:   sh tests/run-all.sh
 set -u
+# Never touch this PC's real PATH, shell startup files or user variables from a test.
+export AIDLC_NO_PATH=1 AIDLC_PATH_WINDOWS=no
 FW=$(cd "$(dirname "$0")/.." && pwd)
 H="$FW/engine"
 T=$(mktemp -d 2>/dev/null || echo "${TMPDIR:-/tmp}/aidlc-tests-$$"); mkdir -p "$T"

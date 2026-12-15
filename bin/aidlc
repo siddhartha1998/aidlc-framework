@@ -2169,6 +2169,11 @@ join_role() {  # join_role <root> <--role value or empty>
 # Idempotent. AIDLC_PATH_WINDOWS=no skips the Windows user PATH (tests).
 cmd_path() {
   B="$FW/bin"
+  # Never put a temporary copy on PATH (a test run, an unpacked download): it vanishes later.
+  case "$B" in
+    /tmp/*|*/[Tt]emp/*|*/[Tt]mp/*|/var/folders/*|"${TMPDIR:-/nonexistent}"/*)
+      say "aidlc path: $FW is a temporary folder - not adding it to PATH. Install to ~/.aidlc instead."; return 1 ;;
+  esac
   say "Make 'aidlc' a command on this PC ($B)"
   chmod +x "$B/aidlc" 2>/dev/null
   for rc in "$HOME/.bashrc" "$HOME/.bash_profile" "$HOME/.zshrc" "$HOME/.profile"; do
@@ -2186,13 +2191,14 @@ cmd_path() {
       elif ! command -v powershell.exe >/dev/null 2>&1; then warn "Windows user PATH: powershell.exe not found - add $B to PATH by hand"
       else
         W=$(cygpath -w "$B" 2>/dev/null || printf '%s' "$B")
-        # Read and write the raw registry value: keeps %VARIABLES% in the PATH unexpanded, then
-        # a no-op user variable write tells open programs (Explorer, new terminals) to reload it.
+        # Read and write the raw registry value, which keeps %VARIABLES% in the PATH unexpanded;
+        # writing and removing a throwaway user variable tells open programs (Explorer, new
+        # terminals) to reload the environment. No other user variable is left behind.
         # The script goes on stdin (Git Bash rewrites path-like arguments), one statement per line.
         r=$(AIDLC_BIN="$W" powershell.exe -NoProfile -NonInteractive -Command - 2>/dev/null <<'PS' | tr -d '\r'
 $aidlcBin = $env:AIDLC_BIN; $envKey = Get-Item "HKCU:\Environment"
 $userPath = [string]$envKey.GetValue("Path", "", [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
-if (($userPath -split ";") -contains $aidlcBin) { "already" } else { New-ItemProperty -Path "HKCU:\Environment" -Name Path -Value (($userPath.TrimEnd(";") + ";" + $aidlcBin).TrimStart(";")) -PropertyType ExpandString -Force | Out-Null; [Environment]::SetEnvironmentVariable("AIDLC_HOME", (Split-Path $aidlcBin -Parent), "User"); "added" }
+if (($userPath -split ";") -contains $aidlcBin) { "already" } else { New-ItemProperty -Path "HKCU:\Environment" -Name Path -Value (($userPath.TrimEnd(";") + ";" + $aidlcBin).TrimStart(";")) -PropertyType ExpandString -Force | Out-Null; [Environment]::SetEnvironmentVariable("AIDLC_PATH_REFRESH", "1", "User"); [Environment]::SetEnvironmentVariable("AIDLC_PATH_REFRESH", $null, "User"); "added" }
 PS
 )
         case $r in

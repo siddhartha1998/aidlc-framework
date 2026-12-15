@@ -42,12 +42,12 @@ chooses (your AI agent, your stack, your processes, your CI) and nothing else.
 
 ```powershell
 # Windows (PowerShell)  ->  %USERPROFILE%\.aidlc; `aidlc` then works in cmd, PowerShell and Git Bash
-irm https://raw.githubusercontent.com/siddhartha1998/aidlc-framework/v0.5.1/install.ps1 | iex
+irm https://raw.githubusercontent.com/siddhartha1998/aidlc-framework/v0.5.2/install.ps1 | iex
 ```
 
 ```sh
 # macOS / Linux / Git Bash  ->  ~/.aidlc; `aidlc` then works in bash and zsh (on Windows also cmd and PowerShell)
-curl -fsSL https://raw.githubusercontent.com/siddhartha1998/aidlc-framework/v0.5.1/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/siddhartha1998/aidlc-framework/v0.5.2/install.sh | sh
 ```
 
 Git uses your normal login. Maintainers who change the framework clone it in full instead
@@ -56,7 +56,7 @@ Git uses your normal login. Maintainers who change the framework clone it in ful
 ### A3. Check the `aidlc` command
 
 **Open a new terminal** (in VS Code: restart VS Code, its terminals keep the old PATH) and run
-`aidlc version`. It prints `0.5.1`.
+`aidlc version`. It prints `0.5.2`.
 
 How it works: the installer runs `aidlc path`, which puts the framework's `bin` folder on PATH:
 on Windows in your user PATH (cmd and PowerShell run `aidlc.cmd` from it, Git Bash runs the
@@ -73,6 +73,7 @@ sh ~/.aidlc/bin/aidlc path                     # Git Bash / macOS / Linux
 | `'aidlc' is not recognized` / `command not found` | the terminal was opened before the install | open a new terminal (restart VS Code) |
 | `The system cannot find the path specified` for `%USERPROFILE%\.aidlc\bin\aidlc.cmd` | the framework is not installed in that folder on this PC | run the install command above; `dir %USERPROFILE%\.aidlc\bin` must list `aidlc.cmd` |
 | `Git for Windows was not found` | there is no `sh` | install Git for Windows (A1) |
+| `Using AIDLC_HOME=...` names a folder you did not choose | an `AIDLC_HOME` variable is set on this PC | remove it (PowerShell: `[Environment]::SetEnvironmentVariable("AIDLC_HOME", $null, "User")`), open a new terminal, install again |
 
 > **Use Git Bash (or the macOS/Linux terminal) for `aidlc init`.** The wizard needs an
 > interactive terminal to ask its questions. If it cannot find one it says so and uses the
@@ -384,11 +385,11 @@ Branch names carry the work item: `feat/12345-refund-api`, `fix/BUG-0007-login-l
 When Platform releases a new version:
 
 ```sh
-git -C ~/.aidlc fetch --depth 1 origin v0.5.1 && git -C ~/.aidlc checkout -q FETCH_HEAD   # the new tag
+git -C ~/.aidlc fetch --depth 1 origin v0.5.2 && git -C ~/.aidlc checkout -q FETCH_HEAD   # the new tag
 cd path/to/your-project
 aidlc sync .              # refreshes .aidlc/ (engine, stacks, workflows) to the new version
 aidlc doctor .
-git add .aidlc && git commit -m "chore: imark-aidlc 0.5.1"
+git add .aidlc && git commit -m "chore: imark-aidlc 0.5.2"
 ```
 
 **Changing the setup** (add an agent, switch on a gate, change CI): the tech lead runs

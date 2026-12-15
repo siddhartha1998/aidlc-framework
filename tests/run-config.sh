@@ -2,6 +2,8 @@
 # run-config.sh — proves the hooks obey aidlc.yaml. Builds throwaway repos under a temp dir.
 # usage: run-config.sh <hookdir>
 set -u
+# Never touch this PC's real PATH, shell startup files or user variables from a test.
+export AIDLC_NO_PATH=1 AIDLC_PATH_WINDOWS=no
 H=$(cd "$1" && pwd)
 T=$(mktemp -d 2>/dev/null || echo "${TMPDIR:-/tmp}/aidlc-cfg-$$"); mkdir -p "$T"
 pass=0; fail=0

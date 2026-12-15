@@ -15,8 +15,8 @@ if [ ! -f "$H/bin/aidlc" ]; then
   echo "aidlc: this PC does not have the iMark AIDLC framework yet - installing ${REF:-it} into $H"
   if [ -n "$REF" ]; then B="--branch $REF"; else B=""; fi
   # shellcheck disable=SC2086
-  git clone -q --depth 1 $B --filter=blob:none --sparse "$REPO" "$H" 2>/dev/null \
-    || git clone -q --depth 1 $B --sparse "$REPO" "$H" \
+  git -c advice.detachedHead=false clone -q --depth 1 $B --filter=blob:none --sparse "$REPO" "$H" 2>/dev/null \
+    || git -c advice.detachedHead=false clone -q --depth 1 $B --sparse "$REPO" "$H" \
     || { echo "aidlc: could not clone $REPO ${REF:-}"; exit 1; }
   git -C "$H" sparse-checkout set bin engine context stacks/common || exit 1
   sh "$H/bin/aidlc" path || true

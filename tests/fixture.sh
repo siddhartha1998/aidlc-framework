@@ -4,6 +4,8 @@
 #   <dir>/backend/              service repo (git, git-ignored by the workspace), branch mainStable,
 #                               no story on the branch, > 20 tracked files under Core/
 set -u
+# Never touch this PC's real PATH, shell startup files or user variables from a test.
+export AIDLC_NO_PATH=1 AIDLC_PATH_WINDOWS=no
 W="$1"; rm -rf "$W"; mkdir -p "$W/aaid_artifacts/implementation" "$W/aaid_artifacts/exports"
 git -C "$W" init -q; printf 'backend/\nfrontend/\n' > "$W/.gitignore"
 i=1; while [ $i -le 25 ]; do mkdir -p "$W/aaid_artifacts/implementation/E-01-$i"; echo "# story" > "$W/aaid_artifacts/implementation/E-01-$i/story.md"; i=$((i + 1)); done

@@ -3,6 +3,25 @@
 All notable changes to imark-aidlc. Versions follow [semver](https://semver.org): a project
 bumps its pinned version deliberately with `aidlc sync`.
 
+## 0.5.2 — installer fixes
+
+- **`install.ps1` no longer stops on git's "Note: switching to ..." message.** Windows
+  PowerShell 5.1 turned git's stderr into an error and ended the install. Native commands now
+  run with `ErrorActionPreference = Continue` and are judged by their exit code; the detached-HEAD
+  advice is switched off. A failure prints its reason and **returns** instead of `exit`, which
+  under `irm | iex` closed the PowerShell window.
+- **`aidlc path` leaves no user variable behind.** 0.5.1 also wrote `AIDLC_HOME` to the user
+  environment; a stale value then sent the next install to that folder. It now only adds to the
+  user PATH (a throwaway variable is written and removed to make open programs reload it).
+  `install.ps1` prints `Using AIDLC_HOME=...` when one is set.
+- **`aidlc path` refuses a temporary folder** (`/tmp`, `...\Temp\...`), so a test run or an
+  unpacked download is never put on PATH.
+- **Tests never touch the PC's real PATH, shell startup files or user variables**
+  (`AIDLC_NO_PATH=1`, `AIDLC_PATH_WINDOWS=no` in every test script).
+
+If 0.5.1's install went to a Temp folder on your PC: remove the `AIDLC_HOME` user variable and
+that folder's `bin` from your user PATH, then install 0.5.2.
+
 ## 0.5.1 — `aidlc` is a command everywhere; teammates need nothing installed
 
 - **One-line install puts `aidlc` on PATH.** `install.ps1` and `install.sh` now run the new

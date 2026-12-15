@@ -10,14 +10,14 @@
 #
 # Settings (environment variables):
 #   AIDLC_REPO   git URL of the framework   (default: iMark's Azure DevOps repository)
-#   AIDLC_REF    tag or branch to install    (default: v0.5.1)
+#   AIDLC_REF    tag or branch to install    (default: v0.5.2)
 #   AIDLC_HOME   where to install            (default: ~/.aidlc)
 #   AIDLC_NO_PATH=1  do not put `aidlc` on PATH
 # Uses your normal git login (Git Credential Manager), so no token handling here.
 
 set -u
 REPO=${AIDLC_REPO:-https://github.com/siddhartha1998/aidlc-framework.git}
-REF=${AIDLC_REF:-v0.5.1}
+REF=${AIDLC_REF:-v0.5.2}
 DIR=${AIDLC_HOME:-$HOME/.aidlc}
 BASE="bin engine context stacks/common"
 
@@ -29,8 +29,8 @@ if [ -d "$DIR/.git" ]; then
 else
   echo "Installing imark-aidlc $REF (lightweight) into $DIR"
   # Partial clone where the server supports it; a plain shallow clone where it does not.
-  git clone -q --depth 1 --branch "$REF" --filter=blob:none --sparse "$REPO" "$DIR" 2>/dev/null \
-    || git clone -q --depth 1 --branch "$REF" --sparse "$REPO" "$DIR" || { echo "install: clone failed ($REPO)"; exit 1; }
+  git -c advice.detachedHead=false clone -q --depth 1 --branch "$REF" --filter=blob:none --sparse "$REPO" "$DIR" 2>/dev/null \
+    || git -c advice.detachedHead=false clone -q --depth 1 --branch "$REF" --sparse "$REPO" "$DIR" || { echo "install: clone failed ($REPO)"; exit 1; }
   # shellcheck disable=SC2086
   git -C "$DIR" sparse-checkout set $BASE || exit 1
 fi

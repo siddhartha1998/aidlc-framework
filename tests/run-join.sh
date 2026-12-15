@@ -4,6 +4,8 @@
 #   hand edits survive, and 'aidlc join' sets up a teammate's PC without touching project files.
 # usage: run-join.sh <framework-root>
 set -u
+# Never touch this PC's real PATH, shell startup files or user variables from a test.
+export AIDLC_NO_PATH=1 AIDLC_PATH_WINDOWS=no
 FW=$(cd "$1" && pwd); A="$FW/bin/aidlc"
 T=$(mktemp -d 2>/dev/null || echo "${TMPDIR:-/tmp}/aidlc-join-$$"); mkdir -p "$T"
 pass=0; fail=0
@@ -99,6 +101,8 @@ H="$T/home"; mkdir -p "$H"
 expect "path: adds a PATH line"     0 "\.bashrc: PATH line" env HOME="$H" AIDLC_PATH_WINDOWS=no sh "$A" path
 expect "path: second run is a no-op" 0 "\.bashrc: already has it" env HOME="$H" AIDLC_PATH_WINDOWS=no sh "$A" path
 [ "$(grep -c "$FW/bin" "$H/.bashrc")" = 1 ] && ok_ || no_ "path: exactly one PATH line" "$(cat "$H/.bashrc")"
+mkdir -p "$T/fwcopy"; cp -r "$FW/bin" "$FW/engine" "$FW/VERSION" "$T/fwcopy/"
+expect "path: refuses a temporary copy" 1 "temporary folder" env HOME="$H" sh "$T/fwcopy/bin/aidlc" path
 rm -f "$R/.aidlc/aidlc" "$R/.aidlc/aidlc.cmd"
 expect "doctor: missing launcher -> warn" 0 "no \.aidlc/aidlc launcher" sh "$A" doctor "$R"
 sh "$A" sync "$R" >/dev/null 2>&1

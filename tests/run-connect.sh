@@ -5,6 +5,8 @@
 # stand-in az / gh / glab commands.
 # usage: run-connect.sh <framework-root>
 set -u
+# Never touch this PC's real PATH, shell startup files or user variables from a test.
+export AIDLC_NO_PATH=1 AIDLC_PATH_WINDOWS=no
 FW=$(cd "$1" && pwd); A="$FW/bin/aidlc"; H="$FW/engine"
 T=$(mktemp -d 2>/dev/null || echo "${TMPDIR:-/tmp}/aidlc-connect-$$"); mkdir -p "$T"
 pass=0; fail=0
