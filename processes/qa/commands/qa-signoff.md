@@ -1,6 +1,7 @@
 ---
 description: Check the QA side of the Definition of Done — P1 cases executed and passing, trace complete, no open blocking bugs, "not verified" risks read — and record a PASS / PASS_WITH_RISKS / FAIL verdict for QA to sign.
 role: qa
+next: raise-bug release-plan
 phase: 5
 argument-hint: "<story id>"
 ---

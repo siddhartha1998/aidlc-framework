@@ -1,6 +1,7 @@
 ---
 description: Generate the Business Requirements Document from the BA's brief and attached files - objectives, stakeholders, scope, BR-n business requirements with sources, rules, risks and open questions.
 role: ba
+next: review-artifact write-prd
 phase: 1
 argument-hint: "[brief, or files to read]"
 ---

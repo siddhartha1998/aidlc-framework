@@ -46,6 +46,9 @@ EOF
 for w in implement:dev write-adr:arch write-story:ba test-plan:qa aidlc:all; do
   printf -- '---\ndescription: x\nrole: %s\n---\nbody\n' "${w#*:}" > "$R/.aidlc/workflows/${w%%:*}.md"
 done
+printf -- '---\ndescription: x\nrole: dev\nnext: review-code test-plan write-adr\n---\nbody\n' > "$R/.aidlc/workflows/implement.md"
+printf -- '---\ndescription: x\nrole: qa\nnext: implement\n---\nbody\n' > "$R/.aidlc/workflows/test-plan.md"
+printf -- '---\ndescription: x\nrole: dev\n---\nbody\n' > "$R/.aidlc/workflows/review-code.md"
 email dev@example.com
 
 # ================================================================ agent edits by role
@@ -134,6 +137,30 @@ as ba
 mode warn
 check "warn: ba runs implement -> told"   'workflow for the dev role' "$(prompt claude '/implement 123')"
 check "warn: not blocked"                 '!"decision":"block"' "$(prompt claude '/implement 123')"
+mode enforce
+
+# ================================================================ next steps after a workflow
+as dev
+o=$(prompt claude '/implement 123')
+check "next: list after the workflow"     'Next steps:' "$o"
+check "next: own role's step offered"     '/review-code - ' "$o"
+check "next: dev may run a qa workflow"   '/test-plan - ' "$o"
+check "next: architect's step handed over" 'Hand over to: /write-adr \(architect\)' "$o"
+check "next: not offered as a step"       '!/write-adr - ' "$o"
+check "next: replaces the single line"    'replaces the Next: line' "$o"
+check "next: gemini spelling"             '/aidlc:review-code - ' "$(prompt gemini '/aidlc:implement 123')"
+check "next: codex spelling"              'run the review-code workflow - ' "$(prompt codex 'please run the implement workflow for 123')"
+check "next: none for a plain prompt"     '!\[aidlc next\]' "$(prompt claude 'what does this code do')"
+check "next: none without a next: line"   '!\[aidlc next\]' "$(prompt claude '/write-story 123')"
+as qa
+o=$(prompt claude '/test-plan 123')
+check "next: qa hands implement to dev"   'Hand over to: /implement \(dev\)' "$o"
+check "next: qa has nothing of its own"   'nothing for your role' "$o"
+as architect
+check "next: architect offered everything" '/write-adr - ' "$(prompt claude '/implement 123')"
+as qa
+mode off
+check "next: roles off -> all offered"    '/implement - ' "$(prompt claude '/test-plan 123')"
 mode enforce
 
 # ================================================================ pre-commit role check

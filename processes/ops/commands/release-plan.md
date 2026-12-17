@@ -1,6 +1,7 @@
 ---
 description: Plan a release — scope from merged PRs and work items since the last tag, release notes for users and for operations, migrations, config, secrets, flags, a tested rollback plan and communications.
 role: ops
+next: go-live-check
 phase: 7
 argument-hint: "<version> [from tag] [to ref]"
 ---

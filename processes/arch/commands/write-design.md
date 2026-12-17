@@ -1,6 +1,7 @@
 ---
 description: Write the technical design for a story, epic or system change — context, components, data, interfaces, cross-cutting concerns and risks — before code, so reviewers argue about boxes rather than pull requests.
 role: arch
+next: review-design write-adr threat-model
 phase: 2
 argument-hint: "<story or epic id | feature name>"
 ---

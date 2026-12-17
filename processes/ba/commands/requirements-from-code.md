@@ -1,6 +1,7 @@
 ---
 description: For an existing codebase, reverse-engineer a baseline PRD, a feature map and candidate memory entries from the code — every line marked "inferred — confirm" for the BA to correct.
 role: ba
+next: review-artifact write-prd
 phase: 0-1
 argument-hint: "[area or folder to start with]"
 ---

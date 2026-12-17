@@ -1,6 +1,7 @@
 ---
 description: Push stories from the backlog files to the team's board (Azure Boards, GitHub Issues or GitLab Issues) as work items linked to their requirement IDs, write the work-item id back into each story, and report where the board and the files disagree.
 role: ba
+next: refine-backlog status-report
 phase: 3
 argument-hint: "[story id ... | ready | epic <id> | check]"
 ---

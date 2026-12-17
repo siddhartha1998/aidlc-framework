@@ -1,6 +1,7 @@
 ---
 description: Turn what the BA attaches (Word, Excel, PowerPoint, PDF, e-mails, meeting transcripts, notes) and any typed brief into numbered requirement sources (SRC-n) the BRD and PRD cite.
 role: ba
+next: write-brd requirements-from-code
 phase: 1
 argument-hint: "[files or folder] [\"typed brief\"]"
 ---

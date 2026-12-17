@@ -1,6 +1,7 @@
 ---
 description: Write a stakeholder status report — RAG per epic with the reason, milestones, risks and issues, and the decisions needed from stakeholders — from tracker and repository evidence.
 role: pm
+next: standup
 phase: 8
 argument-hint: "[audience] [period]"
 ---

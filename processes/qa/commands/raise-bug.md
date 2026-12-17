@@ -1,6 +1,7 @@
 ---
 description: Raise a bug as bug.md — observed behaviour, reproduction steps, expected behaviour with its source, impact and severity, and evidence — never a theory written as a symptom.
 role: qa
+next: start-work debug
 phase: 5
 argument-hint: "[what is broken]"
 ---

@@ -1,6 +1,7 @@
 ---
 description: Start a work item — establish its type and id, create the correctly named branch from the remote default, and make sure its description exists before any code is written.
 role: dev
+next: implement debug
 phase: 4
 argument-hint: "<work-item id> [title]"
 ---

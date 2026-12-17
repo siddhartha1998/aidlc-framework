@@ -80,3 +80,33 @@ ask|gh run rerun 123 --failed
 ask|glab ci retry 991
 ask|az pipelines run --name api-ci --branch feat/12345-x
 ask|az devops invoke --area build --resource builds --http-method POST --in-file b.json
+
+# ---- deleting a repository or project through an API: always refused
+deny|gh api -X DELETE repos/o/r
+deny|gh api --method DELETE /repos/o/r
+deny|curl -X DELETE https://api.github.com/repos/o/r
+deny|curl -X DELETE -H "Authorization: x" https://dev.azure.com/org/proj/_apis/git/repositories/abc?api-version=7.0
+deny|curl --request DELETE https://dev.azure.com/org/_apis/projects/p1
+deny|az devops invoke --area git --resource repositories --http-method DELETE --route-parameters project=p repositoryId=r
+deny|Invoke-RestMethod -Method Delete -Uri https://dev.azure.com/org/p/_apis/git/repositories/abc
+deny|curl -X DELETE https://gitlab.com/api/v4/projects/123
+ask|gh api -X DELETE repos/o/r/issues/comments/5
+allow|gh api repos/o/r
+# ---- the role and the git identity are the person's: the agent cannot change them
+deny|git config aidlc.role architect
+deny|git config --local aidlc.role dev
+deny|git config --unset aidlc.role
+deny|git config user.email boss@example.com
+deny|git config --global user.name Bob
+deny|aidlc role dev
+deny|sh ~/.aidlc/bin/aidlc role architect
+deny|.aidlc\aidlc.cmd role dev
+deny|aidlc join . --role dev
+deny|echo "[aidlc] role = architect" >> .git/config
+deny|sed -i 's/qa/dev/' .git/config
+allow|git config --get aidlc.role
+allow|git config aidlc.role
+allow|git config user.email
+allow|aidlc role
+allow|aidlc join .
+allow|cat .git/config

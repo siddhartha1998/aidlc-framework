@@ -1,6 +1,7 @@
 ---
 description: Run the traceability check (requirement → AC → test case → tagged test code) for a story, the branch or the whole backlog, and explain each gap and how to close it.
 role: qa
+next: automate-tests qa-signoff
 phase: 5
 argument-hint: "[story id | --branch | --all] [--tests]"
 ---

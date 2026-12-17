@@ -1,6 +1,7 @@
 ---
 description: Architecture review of a design, ADR or pull request against the requirements, accepted ADRs and quality attributes — with a READY / READY_WITH_FIXES / NOT_READY verdict written next to it.
 role: arch
+next: start-work write-adr
 phase: 2
 argument-hint: "<design path | ADR path | PR number or branch>"
 ---

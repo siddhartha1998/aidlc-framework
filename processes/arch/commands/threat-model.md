@@ -1,6 +1,7 @@
 ---
 description: Threat-model a feature or change with STRIDE and the OWASP Top 10 — assets, trust boundaries, findings with severity and owners — mandatory before building in high_risk_paths.
 role: arch
+next: review-artifact review-design
 phase: 2
 argument-hint: "<story id | feature | path>"
 ---

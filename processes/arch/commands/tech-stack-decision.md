@@ -1,6 +1,7 @@
 ---
 description: Choose a framework, library, database or cloud service with evidence — requirements-weighted comparison, a proof-of-concept plan, licence and security checks — and record the choice as an ADR.
 role: arch
+next: write-adr
 phase: 2
 argument-hint: "<what is being chosen, e.g. 'message broker' | 'state management for the Angular app'>"
 ---

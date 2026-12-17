@@ -105,7 +105,7 @@ Full contract: [docs/SDLC-PHASES.md](docs/SDLC-PHASES.md).
 | 1 | Requirements | BA | `import-sources`, `write-brd`, `write-prd`, `review-artifact` | BRD + PRD verdict READY; `trace-check --plan` clean |
 | 2 | Design | Architect | `write-design`, `review-design`, `tech-stack-decision`, `write-adr`, `threat-model` | design READY; ADRs accepted; threat model for high-risk scope (CI design check) |
 | 3 | Backlog & Plan | BA, PM, QA | `refine-backlog`, `write-story`, `test-plan`, `sprint-plan` | Definition of Ready |
-| 4 | Build | Developer | `start-work`, `implement`, `debug`, `explain-change`, `document-change`, `story-complete`, `fix-build` | every AC met, developer review written |
+| 4 | Build | Developer | `start-work`, `implement`, `review-code`, `debug`, `explain-change`, `document-change`, `story-complete`, `fix-build` | every AC met, developer review written |
 | 5 | Test | QA | `test-plan`, `automate-tests`, `trace-check`, `raise-bug`, `qa-signoff` | sign-off PASS |
 | 6 | Review & Merge | Dev + reviewer | `create-pr`, reviewer agents, `fix-build` | CI green (incl. coverage, design check, AI review), human approval |
 | 7 | Release | Ops | `release-plan`, `go-live-check` | go-live GO, signed |

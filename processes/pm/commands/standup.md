@@ -1,6 +1,7 @@
 ---
 description: Prepare the daily standup from evidence — commits, open PRs and story records since the last working day — per person and story, flagging blockers, stale PRs and stories stuck in progress.
 role: pm
+next: status-report sprint-review
 phase: 4-5
 argument-hint: "[since date] [stale-days, default 3]"
 ---

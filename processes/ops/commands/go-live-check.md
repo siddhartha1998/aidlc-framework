@@ -1,6 +1,7 @@
 ---
 description: Run the GO / NO-GO checklist for a release — CI, QA sign-offs, security reviews, rehearsed migrations and rollback, monitoring, on-call, change approval — and record the verdict a named person signs.
 role: ops
+next: release-plan incident
 phase: 7
 argument-hint: "<version>"
 ---

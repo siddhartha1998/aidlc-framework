@@ -1,6 +1,7 @@
 ---
 description: Generate the PRD from the BRD, the BA's brief and attached files - personas, journeys, FR-n functional and NFR-n non-functional requirements, each traced to a BR-n and a source.
 role: ba
+next: review-artifact refine-backlog
 phase: 1
 argument-hint: "[feature area, brief, or files to read]"
 ---

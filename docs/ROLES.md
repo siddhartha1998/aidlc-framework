@@ -71,6 +71,34 @@ Where the role is stored:
 - Someone who has not chosen yet counts as a **developer**, and the agent reminds them to run
   `aidlc join`.
 
+Only **you** change your role, in your own terminal. The AI agent is refused every way of
+changing it, so it cannot give itself more rights:
+- `aidlc role <role>` and `aidlc join --role` (also as `sh .../aidlc` or `.aidlc\aidlc.cmd`)
+- `git config aidlc.role ...`, `--unset`, `--edit`
+- `git config user.email` / `user.name`: the architect role is granted by your git email
+- writing to `.git/` (its `config` holds the role) with the edit tool or a shell command
+
+Reading them (`aidlc role`, `git config aidlc.role`, `git config user.email`) is allowed.
+
+## What to run next
+
+When a workflow or a request that changed something is done, the agent ends its reply with
+*Next steps*: the workflows your role runs, best fit first, each with a reason. Workflows for
+other roles are named under *Hand over to*, so you know whom to ask. For example, after
+`/implement`:
+
+```
+Next steps:
+  /review-code - an independent look at the diff (recommended)
+  /explain-change - walk through what was generated
+  /document-change - the feature doc has not moved yet
+  /story-complete - verify every criterion
+```
+
+A QA engineer who asks for a test fix sees `Hand over to: /story-complete (dev)` instead of a
+developer command. The list comes from each workflow's `next:` line. The agent suggests; it
+never runs the next workflow by itself.
+
 ## How strictly roles are checked
 
 `role_mode` in `aidlc.yaml` sets how strictly roles are checked:

@@ -50,12 +50,19 @@ STACKS_DIR="$FW/stacks"
 ALL_AGENTS="claude gemini codex cursor copilot"
 
 say()  { printf '%s\n' "$*"; }
-rel()  { printf '%s' "$*" | sed "s|${R:-//none//}/||g"; }
-ok()   { printf '  [ok]    %s\n' "$(rel "$*")"; }
-add()  { printf '  [add]   %s\n' "$(rel "$*")"; }
-skip() { printf '  [keep]  %s\n' "$(rel "$*")"; }
-warn() { printf '  [warn]  %s\n' "$(rel "$*")"; WARNS=$((WARNS + 1)); }
-bad()  { printf '  [FAIL]  %s\n' "$(rel "$*")"; FAILS=$((FAILS + 1)); }
+# rel <text> : REL = the text with "<repo>/" removed. Built-ins only (no subshell, no process):
+# it runs for every line init prints, and each process start costs ~20-50 ms on Windows.
+rel()  {
+  REL="$*"; [ -n "${R:-}" ] || return 0
+  _rl=""; while :; do case "$REL" in *"$R/"*) _rl="$_rl${REL%%"$R/"*}"; REL=${REL#*"$R/"} ;; *) break ;; esac; done
+  REL="$_rl$REL"
+}
+ok()   { rel "$*"; printf '  [ok]    %s\n' "$REL"; }
+add()  { rel "$*"; printf '  [add]   %s\n' "$REL"; }
+skip() { rel "$*"; printf '  [keep]  %s\n' "$REL"; }
+mkd()  { [ -d "${1%/*}" ] || mkdir -p "${1%/*}"; }   # mkd <file> : its folder exists
+warn() { rel "$*"; printf '  [warn]  %s\n' "$REL"; WARNS=$((WARNS + 1)); }
+bad()  { rel "$*"; printf '  [FAIL]  %s\n' "$REL"; FAILS=$((FAILS + 1)); }
 die()  { printf 'aidlc: %s\n' "$*" >&2; exit 2; }
 WARNS=0; FAILS=0; DRY=no; YES=no
 
@@ -77,12 +84,12 @@ ensure() {  # ensure <component path>
 write_new() {  # write_new <path> <content>
   if [ -e "$1" ]; then skip "$1 (exists)"; return 1; fi
   if [ "$DRY" = yes ]; then add "$1 (dry run)"; return 0; fi
-  mkdir -p "$(dirname "$1")"; printf '%s\n' "$2" > "$1"; add "$1"; return 0
+  mkd "$1"; printf '%s\n' "$2" > "$1"; add "$1"; return 0
 }
 copy_new() {  # copy_new <src> <dst>
   if [ -e "$2" ]; then skip "$2 (exists)"; return 1; fi
   if [ "$DRY" = yes ]; then add "$2 (dry run)"; return 0; fi
-  mkdir -p "$(dirname "$2")"; cp "$1" "$2"; add "$2"; return 0
+  mkd "$2"; cp "$1" "$2"; add "$2"; return 0
 }
 propose() {  # propose <path> <content> : write it, or <path>.aidlc-proposed when the path is taken
   if [ ! -e "$1" ]; then write_new "$1" "$2"; return; fi
@@ -92,9 +99,21 @@ propose() {  # propose <path> <content> : write it, or <path>.aidlc-proposed whe
 render_new() {  # render_new <template> <dst> : render placeholders into a new file
   if [ -e "$2" ]; then skip "$2 (exists)"; return 1; fi
   if [ "$DRY" = yes ]; then add "$2 (dry run)"; return 0; fi
-  mkdir -p "$(dirname "$2")"; render "$1" > "$2"; add "$2"
+  mkd "$2"; render "$1" > "$2"; add "$2"
 }
 sha() { tr -d '\r' < "$1" | { sha256sum 2>/dev/null || shasum -a 256; } | cut -c1-16; }   # CR-stripped: CI hashes the same way on CRLF checkouts
+# sha_list <file>... : "<file>: <sha>" per file, in order, the same value sha gives. Files without
+# a CR are hashed together in ONE process; only files with a CR go through sha one by one.
+sha_list() {
+  [ $# -gt 0 ] || return 0
+  # -U: Git for Windows grep drops the CR before matching without it, and would find no CRLF file
+  _cr=$(grep -lU "$(printf '\r')" "$@" 2>/dev/null)
+  if [ -z "$_cr" ] && command -v sha256sum >/dev/null 2>&1; then
+    sha256sum -- "$@" | awk '{ h = substr($1, 1, 16); f = $0; sub(/^[^ ]+ [ *]/, "", f); print f ": " h }'
+  else
+    for _f in "$@"; do printf '%s: %s\n' "$_f" "$(sha "$_f")"; done
+  fi
+}
 json_tool() { for t in python3 python node; do command -v "$t" >/dev/null 2>&1 && "$t" --version >/dev/null 2>&1 && { echo "$t"; return; }; done; echo ""; }
 json_merge() {  # json_merge <file> <json-fragment> : deep-merge a fragment into an existing JSON file.
   # Objects merge key by key; lists keep every existing entry and gain the fragment's missing ones
@@ -242,18 +261,23 @@ repo_files() {  # files for detection: two levels down, without dependency/build
        -o -name vendor -o -name dist -o -name build -o -name .venv -o -name venv -o -name .aidlc \) -prune -o -type f -print 2>/dev/null \
     | sed "s|^$1/||"
 }
+# Glob -> regex inside awk, so a whole file list is matched in one process (a shell loop per
+# file and pattern took seconds on Windows).
+AWK_GLOB='function g2re(g,   r, i, c) { r = "^"; for (i = 1; i <= length(g); i++) { c = substr(g, i, 1)
+  if (c == "*") r = r ".*"; else if (c == "?") r = r "."; else if (index(".[]()+^$|{}\\", c)) r = r "\\" c; else r = r c }
+  return r "$" }'
 match_files() {  # match_files <file-list> <basename-glob>
-  printf '%s\n' "$1" | while IFS= read -r f; do b=${f##*/}; case "$b" in $2) printf '%s\n' "$f" ;; esac; done
+  printf '%s\n' "$1" | awk -v g="$2" "$AWK_GLOB"'
+    BEGIN { re = g2re(g) } NF { b = $0; sub(/.*\//, "", b); if (b ~ re) print }'
 }
-detect_stacks() {  # detect_stacks <dir> [depth]
-  files=$(repo_files "$1" "${2:-3}")
-  stack_index | while IFS="|" read -r n det fws; do
-    set -f                                  # detect patterns are globs to match, never to expand
-    [ "$n" = generic ] && continue
-    for pat in $det; do
-      [ -n "$(match_files "$files" "$pat" | head -1)" ] && { printf '%s ' "$n"; break; }
-    done
-  done | sed 's/ $//'
+detect_stacks() {  # detect_stacks <dir> [depth] : the stacks whose marker files are present, in index order
+  { stack_index; echo "@@files"; repo_files "$1" "${2:-3}"; } | awk "$AWK_GLOB"'
+    !f && $0 == "@@files" { f = 1; next }
+    !f { split($0, a, "|"); if (a[1] == "generic" || a[1] == "") next
+         ns++; nm[ns] = a[1]; np[ns] = split(a[2], pp, " "); for (j = 1; j <= np[ns]; j++) re[ns, j] = g2re(pp[j]); next }
+    NF { b = $0; sub(/.*\//, "", b)
+         for (s = 1; s <= ns; s++) if (!hit[s]) for (j = 1; j <= np[s]; j++) if (b ~ re[s, j]) { hit[s] = 1; break } }
+    END { o = ""; for (s = 1; s <= ns; s++) if (hit[s]) o = o (o == "" ? "" : " ") nm[s]; print o }'
 }
 detect_frameworks() {  # detect_frameworks <dir> <stacks>
   files=$(repo_files "$1")
@@ -1138,16 +1162,51 @@ gen_git_hooks() {  # gen_git_hooks <repo> <kind>
 }
 
 # ---------------------------------------------------------------- per-agent generators
-wf_files() { for p in $WF_PLUGINS; do ensure "processes/$p"; for f in "$FW/processes/$p/commands/"*.md; do [ -f "$f" ] && printf '%s\n' "$f"; done; done; }
-wf_names() { wf_files | while IFS= read -r f; do basename "$f" .md; done; }
-wf_field() { f=$(wf_files | grep "/$1\.md\$" | head -1); [ -n "$f" ] && sed -n "s/^$2:[[:space:]]*//p" "$f" | head -1 | tr -d '\r'; }
-wf_desc() { wf_field "$1" description | tr -d '"'; }
-wf_index() {
-  printf '| Workflow | Role | What it does |\n|---|---|---|\n'
-  wf_files | while IFS= read -r f; do
-    printf '| `%s` | %s | %s |\n' "$(basename "$f" .md)" "$(sed -n 's/^role:[[:space:]]*//p' "$f" | head -1 | tr -d '\r')" \
-      "$(sed -n 's/^description:[[:space:]]*//p' "$f" | head -1 | tr -d '\r"')"
+# The chosen processes' workflows, read ONCE per WF_PLUGINS value (one awk over every file):
+#   WF_LIST   their paths, one per line
+#   WF_NAMES  their names, one per line
+#   WF_META   name US description US argument-hint US role, one line each
+# Call wf_load in the shell that loops (not inside $(...)), then wf_meta <name> sets WFD, WFH, WFR.
+NLC='
+'
+USC=$(printf '\037')
+wf_load() {
+  [ "${_WFK-unset}" = "${WF_PLUGINS:-}" ] && return 0
+  _WFK=${WF_PLUGINS:-}; WF_LIST=""; WF_NAMES=""; WF_META=""
+  for p in ${WF_PLUGINS:-}; do ensure "processes/$p"; for f in "$FW/processes/$p/commands/"*.md; do [ -f "$f" ] && WF_LIST="$WF_LIST$f$NLC"; done; done
+  WF_LIST=${WF_LIST%"$NLC"}
+  [ -n "$WF_LIST" ] || return 0
+  WF_META=$(printf '%s\n' "$WF_LIST" | awk -v us="$USC" '
+    function first(k,   v) { v = val[k]; return v }
+    { f = $0; n = f; sub(/.*\//, "", n); sub(/\.md$/, "", n); delete val
+      while ((getline l < f) > 0) { sub(/\r$/, "", l)
+        if (match(l, /^(description|argument-hint|role):[ \t]*/)) { k = substr(l, 1, index(l, ":") - 1); if (!(k in val)) val[k] = substr(l, RLENGTH + 1) } }
+      close(f); d = first("description"); gsub(/"/, "", d)
+      print n us d us first("argument-hint") us first("role") }')
+  _o=$IFS; IFS=$NLC; set -f
+  for _l in $WF_META; do WF_NAMES="$WF_NAMES${_l%%"$USC"*}$NLC"; done
+  set +f; IFS=$_o; WF_NAMES=${WF_NAMES%"$NLC"}
+}
+wf_meta() {  # wf_meta <name> : WFD (description), WFH (argument-hint), WFR (role)
+  wf_load; WFD=""; WFH=""; WFR=""
+  _o=$IFS; IFS=$NLC; set -f
+  for _l in $WF_META; do
+    case "$_l" in "$1$USC"*) _r=${_l#*"$USC"}; WFD=${_r%%"$USC"*}; _r=${_r#*"$USC"}; WFH=${_r%%"$USC"*}; WFR=${_r#*"$USC"}; break ;; esac
   done
+  set +f; IFS=$_o
+}
+wf_files() { wf_load; [ -n "$WF_LIST" ] && printf '%s\n' "$WF_LIST"; return 0; }
+wf_names() { wf_load; [ -n "$WF_NAMES" ] && printf '%s\n' "$WF_NAMES"; return 0; }
+wf_desc()  { wf_meta "$1"; printf '%s' "$WFD"; }
+wf_index() {
+  wf_load
+  printf '| Workflow | Role | What it does |\n|---|---|---|\n'
+  _o=$IFS; IFS=$NLC; set -f
+  for _l in $WF_META; do
+    _n=${_l%%"$USC"*}; _r=${_l#*"$USC"}; _d=${_r%%"$USC"*}; _ro=${_r##*"$USC"}
+    printf '| `%s` | %s | %s |\n' "$_n" "$_ro" "$_d"
+  done
+  set +f; IFS=$_o
 }
 wrappers_said() { if [ "${NEWW:-0}" -gt 0 ]; then add "$1 ($NEWW new)"; else ok "$1"; fi; }
 jesc() { printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'; }
@@ -1171,10 +1230,10 @@ gen_claude() {
   }
 }"
   NEWW=0
-  for n in $(wf_names); do
-    h=$(wf_field "$n" argument-hint)
+  wf_load; for n in $WF_NAMES; do wf_meta "$n"
+    h=$WFH
     write_new "$1/.claude/commands/$n.md" "---
-description: $(wf_desc "$n")${h:+
+description: $WFD${h:+
 argument-hint: $h}
 ---
 Read \`.aidlc/workflows/$n.md\` and follow it step by step. Arguments: \$ARGUMENTS" >/dev/null && NEWW=$((NEWW+1))
@@ -1203,8 +1262,8 @@ gen_gemini() {
   }
 }"
   NEWW=0
-  for n in $(wf_names); do
-    write_new "$1/.gemini/commands/aidlc/$n.toml" "description = \"$(jesc "$(wf_desc "$n")")\"
+  wf_load; for n in $WF_NAMES; do wf_meta "$n"
+    write_new "$1/.gemini/commands/aidlc/$n.toml" "description = \"$(jesc "$WFD")\"
 prompt = \"\"\"Read .aidlc/workflows/$n.md and follow it step by step. Arguments: {{args}}\"\"\"" >/dev/null && NEWW=$((NEWW+1))
   done
   wrappers_said "$1/.gemini/commands/aidlc/*.toml -> .aidlc/workflows/ (run as /aidlc:<name>)"
@@ -1239,10 +1298,10 @@ gen_cursor() {
   }
 }"
   NEWW=0
-  for n in $(wf_names); do
+  wf_load; for n in $WF_NAMES; do wf_meta "$n"
     write_new "$1/.cursor/commands/$n.md" "# $n
 
-$(wf_desc "$n")
+$WFD
 
 Read \`.aidlc/workflows/$n.md\` and follow it step by step." >/dev/null && NEWW=$((NEWW+1))
   done
@@ -1262,9 +1321,9 @@ gen_copilot() {
   }
 }"
   NEWW=0
-  for n in $(wf_names); do
+  wf_load; for n in $WF_NAMES; do wf_meta "$n"
     write_new "$1/.github/prompts/$n.prompt.md" "---
-description: $(wf_desc "$n")
+description: $WFD
 ---
 Read \`.aidlc/workflows/$n.md\` and follow it step by step." >/dev/null && NEWW=$((NEWW+1))
   done
@@ -1370,8 +1429,9 @@ gen_ci() {  # gen_ci <repo> <provider>
 }
 
 # ---------------------------------------------------------------- vendoring
-yget() {  # yget <repo> <key> : value from <repo>/aidlc.yaml ("" when missing)
-  sed -n "s/^[[:space:]]*$2[[:space:]]*:[[:space:]]*//p" "$1/aidlc.yaml" 2>/dev/null | head -1 | sed 's/[[:space:]]#.*$//' | tr -d '\r'
+yget() {  # yget <repo> <key> : value from <repo>/aidlc.yaml ("" when missing) - one process
+  awk -v k="$2" '{ gsub(/\r/, "") } match($0, "^[[:space:]]*" k "[[:space:]]*:[[:space:]]*") {
+    v = substr($0, RLENGTH + 1); sub(/[[:space:]]#.*$/, "", v); print v; exit }' "$1/aidlc.yaml" 2>/dev/null
 }
 yon() { [ "$(yget "$1" "$2")" != off ]; }   # a switch is on unless aidlc.yaml says off
 # engine_files <repo> : the engine scripts this project needs, from its aidlc.yaml answers.
@@ -1400,7 +1460,8 @@ vendor_files() {  # vendor_files <repo> [stacks]  (WF_PLUGINS selects the workfl
   mkdir -p "$V/.aidlc/hooks/adapters" "$V/.aidlc/stacks" "$V/.aidlc/workflows" "$V/.aidlc/agents"
   # Only the engine scripts this project's answers need (aidlc.yaml), and only the adapters of
   # its agents. Switching a guardrail on later: change aidlc.yaml, then aidlc sync.
-  for f in $(engine_files "$V"); do [ -f "$HOOKS/$f" ] && cp "$HOOKS/$f" "$V/.aidlc/hooks/"; done
+  set --; for f in $(engine_files "$V"); do [ -f "$HOOKS/$f" ] && set -- "$@" "$HOOKS/$f"; done
+  [ $# -gt 0 ] && cp "$@" "$V/.aidlc/hooks/"
   # .aidlc/aidlc (+ .cmd): run aidlc from the project right after cloning; installs the framework
   # on a PC that does not have it. The framework URL is written without any credentials.
   url=$(git -C "$FW" remote get-url origin 2>/dev/null | sed 's#://[^/@]*@#://#')
@@ -1415,11 +1476,17 @@ vendor_files() {  # vendor_files <repo> [stacks]  (WF_PLUGINS selects the workfl
     [ -f "$FW/agents/$a/adapter.sh" ] && cp "$FW/agents/$a/adapter.sh" "$V/.aidlc/hooks/adapters/$a.sh"
   done
   for s in $st; do c=$(stack_conf "$s") && cp "$c" "$V/.aidlc/stacks/$s.conf"; done
-  for f in $(wf_files); do cp "$f" "$V/.aidlc/workflows/"; done
+  # One cp per folder, not one per file (each process start costs ~20-50 ms on Windows).
+  wf_load; _o=$IFS; IFS=$NLC; set -f; [ -n "$WF_LIST" ] && cp $WF_LIST "$V/.aidlc/workflows/"; set +f; IFS=$_o
   # Reviewer agents (code, security, artifact): independent read-only reviewers the workflows call.
-  for p in $WF_PLUGINS; do for f in "$FW/processes/$p/agents/"*.md; do [ -f "$f" ] && cp "$f" "$V/.aidlc/agents/"; done; done
+  _ag=""; for p in $WF_PLUGINS; do for f in "$FW/processes/$p/agents/"*.md; do [ -f "$f" ] && _ag="$_ag$f$NLC"; done; done
+  _o=$IFS; IFS=$NLC; set -f; [ -n "$_ag" ] && cp $_ag "$V/.aidlc/agents/"; set +f; IFS=$_o
+  # LF only: a framework checked out with CRLF (core.autocrlf) must not hand CRLF to the project.
+  for f in $(grep -lU "$(printf '\r')" "$V"/.aidlc/hooks/* "$V"/.aidlc/hooks/adapters/* "$V"/.aidlc/stacks/* "$V"/.aidlc/workflows/* "$V"/.aidlc/agents/* 2>/dev/null); do
+    tr -d '\r' < "$f" > "$f.lf" && mv "$f.lf" "$f"
+  done
   { printf 'framework: imark-aidlc\nversion: %s\n' "$VERSION"
-    (cd "$V" && for f in .aidlc/hooks/* .aidlc/stacks/* .aidlc/workflows/* .aidlc/agents/*; do [ -f "$f" ] && printf '%s: %s\n' "$f" "$(sha "$f")"; done); } > "$V/.aidlc/VERSION"
+    (cd "$V" && set -- && for f in .aidlc/hooks/* .aidlc/stacks/* .aidlc/workflows/* .aidlc/agents/*; do [ -f "$f" ] && set -- "$@" "$f"; done; sha_list "$@"); } > "$V/.aidlc/VERSION"
   [ -f "$V/.aidlc/security-rules.txt" ] || printf '%s\n' "# Project-specific security rules, same format as the org rules in security-check.sh:" \
     "#   SEV@@GLOBS@@FLAGS@@REGEX@@MESSAGE      SEV = BLOCK | WARN, FLAGS: i = ignore case, s = secret" \
     "# They ADD to the org and stack rules. Example:" \
@@ -1559,7 +1626,7 @@ doctor_repo() {
     for chk in design:design_mode:AIDLC_DESIGN_MODE:design-check coverage:coverage_mode:AIDLC_COVERAGE_MODE:coverage-check ai:ai_review:AIDLC_AI_REVIEW:ai-review; do
       key=$(printf '%s' "$chk" | cut -d: -f2); eval "m=\$$(printf '%s' "$chk" | cut -d: -f3)"; scr=$(printf '%s' "$chk" | cut -d: -f4)
       [ "$m" = off ] && { warn "$key: off"; continue; }
-      if [ -n "$cif" ] && ! grep -q "$scr" "$cif"; then warn "$key: $m, but $(rel "$cif") does not run $scr.sh - add the step from the framework's ci/ template"
+      if [ -n "$cif" ] && ! grep -q "$scr" "$cif"; then warn "$key: $m, but $(rel "$cif"; printf %s "$REL") does not run $scr.sh - add the step from the framework's ci/ template"
       elif [ ! -f "$D/.aidlc/hooks/$scr.sh" ]; then warn "$key: $m, but .aidlc/hooks/$scr.sh is missing - run aidlc sync"
       else ok "$key: $m (CI)"; fi
     done
@@ -1885,11 +1952,29 @@ install_hint() {  # install_hint <tool>: the install command for this OS
 }
 connect_offer() {  # connect_offer <question> <command...>: run a sign-in when the person agrees
   q=$1; shift
-  if [ "$CHECK" = no ] && [ -n "$TTY" ]; then
+  if [ "${CHECK:-no}" = no ] && [ -n "${TTY:-}" ]; then
     printf '  %s [Y/n] ' "$q" > "$TTY"; read -r a < "$TTY" || a=n
     case "$a" in ''|y|Y|yes) "$@" < "$TTY" > "$TTY" 2>&1 && return 0 ;; esac
   fi
   say "          run: $*"; return 1
+}
+connect_install() {  # connect_install <tool> <what> : a missing tool - offer to install it (winget / brew)
+  ih=$(install_hint "$1")
+  case "$ih" in
+    winget\ *|brew\ *)
+      if connect_offer "Install $2 now ($ih)?" sh -c "$ih"; then
+        say "          installed. Open a NEW terminal (restart VS Code) so it is on PATH, then run: aidlc connect"
+      fi ;;
+    *) say "          install: $ih" ;;
+  esac
+}
+github_token_env() {  # make GITHUB_TOKEN come from the person's own gh sign-in, in new terminals
+  case "$(uname -s 2>/dev/null)" in
+    MINGW*|MSYS*|CYGWIN*) powershell.exe -NoProfile -NonInteractive -Command 'setx GITHUB_TOKEN (gh auth token) | Out-Null' ;;
+    *) printf '\n# GitHub MCP server: your own token, from your gh sign-in\nexport GITHUB_TOKEN=$(gh auth token 2>/dev/null)\n' >> "$HOME/.bashrc"
+       [ -f "$HOME/.zshrc" ] && printf '\n# GitHub MCP server: your own token, from your gh sign-in\nexport GITHUB_TOKEN=$(gh auth token 2>/dev/null)\n' >> "$HOME/.zshrc" ;;
+  esac
+  say "          done - open a NEW terminal (restart VS Code) for it to take effect"
 }
 connect_report() {  # connect_report <dir>: check (and, interactively, fix) this person's connections
   D=$1
@@ -1917,7 +2002,7 @@ connect_report() {  # connect_report <dir>: check (and, interactively, fix) this
   case "$CON" in cli|both)
     case "$TRK" in
       azure)
-        if ! command -v az >/dev/null 2>&1; then warn "az (Azure CLI) not installed - $(install_hint az)"
+        if ! command -v az >/dev/null 2>&1; then warn "az (Azure CLI) not installed"; connect_install az "the Azure CLI"
         else
           if az extension show --name azure-devops >/dev/null 2>&1; then ok "az + azure-devops extension"
           else warn "az has no azure-devops extension"; connect_offer "Add it now?" az extension add --name azure-devops; fi
@@ -1931,11 +2016,11 @@ connect_report() {  # connect_report <dir>: check (and, interactively, fix) this
           else warn "ado_org is empty in aidlc.yaml - workflows will ask for the organisation"; fi
         fi ;;
       github)
-        if ! command -v gh >/dev/null 2>&1; then warn "gh (GitHub CLI) not installed - $(install_hint gh)"
+        if ! command -v gh >/dev/null 2>&1; then warn "gh (GitHub CLI) not installed"; connect_install gh "the GitHub CLI"
         elif gh auth status >/dev/null 2>&1; then ok "gh signed in ($(gh api user --jq .login 2>/dev/null || echo ok))"
         else warn "gh not signed in"; connect_offer "Sign in now (opens a browser)?" gh auth login --web; fi ;;
       gitlab)
-        if ! command -v glab >/dev/null 2>&1; then warn "glab (GitLab CLI) not installed - $(install_hint glab)"
+        if ! command -v glab >/dev/null 2>&1; then warn "glab (GitLab CLI) not installed"; connect_install glab "the GitLab CLI"
         elif glab auth status >/dev/null 2>&1; then ok "glab signed in"
         else warn "glab not signed in"; connect_offer "Sign in now?" glab auth login; fi ;;
     esac ;;
@@ -1946,7 +2031,7 @@ connect_report() {  # connect_report <dir>: check (and, interactively, fix) this
       if command -v npx >/dev/null 2>&1; then
         v=$(node -v 2>/dev/null | sed 's/^v//; s/\..*//')
         [ "${v:-0}" -ge 20 ] 2>/dev/null && ok "node $v + npx (runs the Azure DevOps MCP server)" || warn "node ${v:-?} - the Azure DevOps MCP server needs node 20+: $(install_hint node)"
-      else warn "npx not found - the Azure DevOps MCP server needs Node.js 20+: $(install_hint node)"; fi
+      else warn "npx not found - the Azure DevOps MCP server needs Node.js 20+"; connect_install node "Node.js"; fi
     fi
     n=0
     for f in .mcp.json .gemini/settings.json .codex/config.toml .cursor/mcp.json .vscode/mcp.json; do
@@ -1956,15 +2041,19 @@ connect_report() {  # connect_report <dir>: check (and, interactively, fix) this
     sn=$TRK; [ "$TRK" = azure ] && sn=azure-devops
     if [ "$TRK" = github ]; then
       if [ -n "${GITHUB_TOKEN:-}" ]; then ok "GITHUB_TOKEN is set (the GitHub MCP server signs in with it)"
-      else warn "GITHUB_TOKEN is not set - the GitHub MCP server uses your own token. With gh signed in:"
-        say "          bash/zsh: echo 'export GITHUB_TOKEN=\$(gh auth token)' >> ~/.bashrc"
-        say "          Windows:  setx GITHUB_TOKEN (gh auth token)   (PowerShell; open a new terminal after)"
+      else warn "GITHUB_TOKEN is not set - the GitHub MCP server signs in with your own token"
+        if command -v gh >/dev/null 2>&1 && gh auth status >/dev/null 2>&1; then
+          connect_offer "Take it from your gh sign-in, for new terminals?" github_token_env \
+            || { say "          bash/zsh: echo 'export GITHUB_TOKEN=\$(gh auth token)' >> ~/.bashrc"
+                 say "          Windows:  setx GITHUB_TOKEN (gh auth token)   (PowerShell; open a new terminal after)"; }
+        else say "          sign in to gh first (above), then run aidlc connect again"; fi
       fi
     fi
     case "$(uname -s 2>/dev/null)" in MINGW*|MSYS*|CYGWIN*)
       [ "$TRK" = azure ] && [ -f "$D/.mcp.json" ] && command -v claude >/dev/null 2>&1 && {
-        say "  Windows + Claude Code: npx needs a cmd /c wrapper. A personal override (not committed):"
-        say "          claude mcp add --scope local azure-devops -- cmd /c npx -y @azure-devops/mcp $(ado_org_name "$ORG")"; } ;;
+        say "  Windows + Claude Code: npx needs a cmd /c wrapper - a personal override in this clone (not committed)."
+        if (cd "$D" && claude mcp get azure-devops 2>/dev/null | grep -q 'cmd'); then ok "Claude Code: azure-devops MCP override with cmd /c"
+        else (cd "$D" && connect_offer "Add it now?" claude mcp add --scope local azure-devops -- cmd /c npx -y @azure-devops/mcp "$(ado_org_name "$ORG")") || true; fi; } ;;
     esac
     say "  MCP sign-in happens inside the agent, with your own account, the first time a tracker tool runs:"
     say "    Claude Code: /mcp   Gemini: /mcp auth $sn   Codex: codex mcp login $sn"
@@ -2058,7 +2147,7 @@ metrics_report() {
         | awk '{ n = $1; $1 = ""; sub(/^ /, ""); printf "- %d x %s\n", n, $0 }'
       printf '\n`would-*` events are what observe mode let through: when they fall, raise gate_mode.\n'
     else printf 'No guardrail events in this period.\n'; fi
-  else printf 'No audit log in this clone yet (%s) - it records every refusal and, in observe mode, what would have been refused. Each clone keeps its own: collect them per developer for a team view.\n' "$(rel "$lg")"; fi
+  else printf 'No audit log in this clone yet (%s) - it records every refusal and, in observe mode, what would have been refused. Each clone keeps its own: collect them per developer for a team view.\n' "$(rel "$lg"; printf %s "$REL")"; fi
 
   # ---- work items, from work_dir
   root=${AIDLC_PLANNING_ROOT:-$D}; W="$root/$AIDLC_WORK_DIR"
@@ -2238,7 +2327,7 @@ cmd_role() {
 }
 
 cmd_join() {
-  D=.; JNOTEST=no; JROLE=""
+  D=.; JNOTEST=no; JROLE=""; CHECK=no
   while [ $# -gt 0 ]; do
     case "$1" in --no-test|--no) JNOTEST=yes ;; --role) JROLE=${2:-}; shift ;; -*) die "unknown option $1" ;; *) D=$1 ;; esac; shift
   done

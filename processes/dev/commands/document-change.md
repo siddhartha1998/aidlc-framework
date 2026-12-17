@@ -1,6 +1,7 @@
 ---
 description: Review the change against its acceptance criteria, apply what the review finds, then write the feature document's change-log entry — in that order.
 role: dev
+next: story-complete review-code
 phase: 4
 ---
 

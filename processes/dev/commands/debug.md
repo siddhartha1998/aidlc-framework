@@ -1,6 +1,7 @@
 ---
 description: Fix a bug from its bug.md — reproduce it, form and test hypotheses, prove the root cause, fix it with a regression test that fails first, and write the RCA.
 role: dev
+next: review-code explain-change document-change
 phase: 4
 argument-hint: "[bug id]"
 ---

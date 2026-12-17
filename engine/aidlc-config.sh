@@ -348,6 +348,38 @@ aidlc_role_cmd_allows() {
   [ "$1" = "$2" ]
 }
 
+# aidlc_wf_field <file> <key> : a front-matter value of a workflow (built-ins: no process)
+aidlc_wf_field() {
+  _v=""; _i=0
+  while IFS= read -r _l && [ $_i -lt 15 ]; do _i=$((_i+1))
+    case "$_l" in "$2":*) _v=${_l#"$2":}; _v=${_v# }; case "$_v" in *[[:cntrl:]]) _v=${_v%?} ;; esac; break ;; esac
+  done < "$1"
+}
+# aidlc_next_steps <project> <agent> <role|""> <after> <workflow...> : AIDLC_NEXT, the instruction
+# that makes the agent end its reply with the commands that can come next. Workflows this role
+# runs are offered, written the way this agent runs them; the rest are named with their owner,
+# so the person knows whom to hand over to. An empty role (roles off) offers everything.
+aidlc_next_steps() {
+  _np=$1; _nag=$2; _nro=$3; _naf=$4; shift 4; _nown=""; _noth=""
+  for _nw in "$@"; do
+    _nf="$_np/.aidlc/workflows/$_nw.md"; [ -f "$_nf" ] || continue
+    aidlc_wf_field "$_nf" role
+    case "$_nag" in gemini) _nc="/aidlc:$_nw" ;; codex) _nc="run the $_nw workflow" ;; *) _nc="/$_nw" ;; esac
+    if [ -z "$_nro" ] || aidlc_role_cmd_allows "$_nro" "$_v"; then _nown="$_nown
+  $_nc - <why, a few words>"
+    else _noth="$_noth${_noth:+, }$_nc ($([ "$_v" = arch ] && echo architect || echo "$_v"))"; fi
+  done
+  AIDLC_NEXT=""
+  [ -n "$_nown$_noth" ] || return 0
+  AIDLC_NEXT="[aidlc next] $_naf, end your reply with this list, in place of a single Next: line:
+Next steps:${_nown:-
+  (nothing for your role - hand over)}${_noth:+
+Hand over to: $_noth}
+Put first the step that fits what this turn did best and mark it (recommended); give each a reason
+of a few words; drop one this turn made pointless. Do not run them yourself - the person chooses.
+Leave the list out if nothing moved forward (a question, a dead end, a stop to ask)."
+}
+
 # Append to the per-clone audit log (under .git, so never committed). Used by observe mode and
 # by every hard block, so a team can see what the gates did before tightening them.
 aidlc_audit() {

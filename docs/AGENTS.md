@@ -25,6 +25,7 @@ Two rules hold for every agent:
 | Context file | `CLAUDE.md` with the rules (Claude-only project without an existing `AGENTS.md`), else `CLAUDE.md` → `@AGENTS.md` | `AGENTS.md` (via `context.fileName`) | `AGENTS.md` | `AGENTS.md` | `AGENTS.md` |
 | Workflows exposed as | plugin commands / `.claude/commands/` | `.gemini/commands/aidlc/*.toml` → `/aidlc:<name>` | "run the `<name>` workflow" (index in `AGENTS.md`) | `.cursor/commands/*.md` → `/<name>` | `.github/prompts/*.prompt.md` |
 | **prompt** guard (intent + context) | block + context | block + context | block + context | block only (no context injection) | **none** (cannot block) |
+| *Next steps* list after a workflow (by role) | from the prompt hook | from the prompt hook | from the prompt hook | from `AGENTS.md` | from `AGENTS.md` |
 | **pre-edit** (story gate, protected files) | ✔ | ✔ | ✔ every file in the `apply_patch` | ✔ via `preToolUse` `Write` | ✔ `edit`/`create` |
 | **pre-shell** (destructive guard) | ✔ allow/ask/deny | ✔ ask → deny | ✔ ask → deny | ✔ allow/ask/deny | ✔ ask (CLI) / ask → deny (cloud) |
 | **pre-mcp** (board / repo MCP tools: reads pass, changes ask, deletes deny) | ✔ allow/ask/deny | ✔ deny; changes go to Gemini's own confirmation | ✔ deny; changes go to Codex's own approval | ✔ allow/ask/deny (`beforeMCPExecution`) | not registered (Copilot's own tool approval) |

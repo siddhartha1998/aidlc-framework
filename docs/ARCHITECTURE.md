@@ -240,7 +240,7 @@ copies them to `.aidlc/workflows/` and generates per-agent wrappers that say onl
 |---|---|
 | `aidlc-core` | `aidlc` (what do I run next), `remember`, `review-artifact` |
 | `aidlc-ba` | `import-sources`, `write-brd`, `write-prd`, `write-story`, `refine-backlog`, `requirements-from-code` |
-| `aidlc-dev` | `start-work`, `implement`, `debug`, `explain-change`, `document-change`, `story-complete`, `create-pr`, `fix-build` |
+| `aidlc-dev` | `start-work`, `implement`, `review-code`, `debug`, `explain-change`, `document-change`, `story-complete`, `create-pr`, `fix-build` |
 | `aidlc-arch` | `write-design`, `review-design`, `tech-stack-decision`, `write-adr`, `threat-model` (+ the `architecture-reviewer` agent) |
 | `aidlc-qa` | `test-plan`, `automate-tests`, `trace-check`, `raise-bug`, `qa-signoff` |
 | `aidlc-pm` | `sprint-plan`, `standup`, `sprint-review`, `status-report` |

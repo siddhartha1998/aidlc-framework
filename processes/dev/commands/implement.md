@@ -1,6 +1,7 @@
 ---
 description: Build the story one acceptance criterion at a time — test first where feasible, tests tagged <ID>:AC-n, decisions recorded, and a stop to ask whenever the criteria are ambiguous.
 role: dev
+next: review-code explain-change document-change story-complete
 phase: 4
 argument-hint: "[AC id to start from]"
 ---

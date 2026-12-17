@@ -12,7 +12,8 @@
   `/story-complete`, … They are generated into `.claude/commands/`. Each one
   follows `.aidlc/workflows/<name>.md`.
 - **Reviewer subagents**: `code-reviewer` and `security-reviewer` are read-only. Use them in
-  `story-complete`. The security reviewer is mandatory for `high_risk_paths` (see `aidlc.yaml`).
+  `review-code` (any time) and `story-complete`. The security reviewer is mandatory for
+  `high_risk_paths` (see `aidlc.yaml`).
 - Use plan mode for any change spanning more than one feature area, and write the plan down
   before editing.
 

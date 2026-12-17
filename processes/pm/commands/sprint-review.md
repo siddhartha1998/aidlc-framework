@@ -1,6 +1,7 @@
 ---
 description: Close the sprint — committed vs completed, velocity, carry-over, Definition-of-Done escapes, quality and AI-usage metrics — and run a retrospective with owned actions.
 role: pm
+next: sprint-plan status-report
 phase: 8
 argument-hint: "<sprint name>"
 ---

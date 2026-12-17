@@ -1,6 +1,7 @@
 ---
 description: Write the story's test plan — TC-n cases traced to every acceptance criterion and edge case, in the table format the trace check reads, with an honest gap table.
 role: qa
+next: automate-tests trace-check
 phase: 3-5
 argument-hint: "<story id>"
 ---

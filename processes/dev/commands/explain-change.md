@@ -1,6 +1,7 @@
 ---
 description: Walk the developer through everything the agent generated — grouped by purpose, mapped to acceptance criteria, with unrequested code and doubts flagged — so their review actually happens.
 role: dev
+next: document-change story-complete
 phase: 4
 ---
 

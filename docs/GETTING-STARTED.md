@@ -42,12 +42,12 @@ chooses (your AI agent, your stack, your processes, your CI) and nothing else.
 
 ```powershell
 # Windows (PowerShell)  ->  %USERPROFILE%\.aidlc; `aidlc` then works in cmd, PowerShell and Git Bash
-irm https://raw.githubusercontent.com/siddhartha1998/aidlc-framework/v0.5.2/install.ps1 | iex
+irm https://raw.githubusercontent.com/siddhartha1998/aidlc-framework/v0.6.0/install.ps1 | iex
 ```
 
 ```sh
 # macOS / Linux / Git Bash  ->  ~/.aidlc; `aidlc` then works in bash and zsh (on Windows also cmd and PowerShell)
-curl -fsSL https://raw.githubusercontent.com/siddhartha1998/aidlc-framework/v0.5.2/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/siddhartha1998/aidlc-framework/v0.6.0/install.sh | sh
 ```
 
 Git uses your normal login. Maintainers who change the framework clone it in full instead
@@ -56,7 +56,7 @@ Git uses your normal login. Maintainers who change the framework clone it in ful
 ### A3. Check the `aidlc` command
 
 **Open a new terminal** (in VS Code: restart VS Code, its terminals keep the old PATH) and run
-`aidlc version`. It prints `0.5.2`.
+`aidlc version`. It prints `0.6.0`.
 
 How it works: the installer runs `aidlc path`, which puts the framework's `bin` folder on PATH:
 on Windows in your user PATH (cmd and PowerShell run `aidlc.cmd` from it, Git Bash runs the
@@ -225,54 +225,19 @@ Share Part E of this page; for most people it comes down to: clone, then `.aidlc
 ## Part D — Connect to the board and repository (everyone, once per PC)
 
 Agents create pull requests, push branches and create work items **under your own account**.
-Nothing is shared, and no token goes into the repository. `aidlc.yaml` says where the project
-lives (`tracker: azure | github | gitlab`) and how agents reach it (`connect: cli | mcp | both`).
-
-**With the framework installed (A2):**
+Nothing is shared, and no token goes into the repository. One command sets it up and asks
+before each step (install a missing tool, sign in in the browser, set the defaults):
 
 ```sh
-aidlc connect          # checks git + the tracker, signs you in (browser), sets the defaults
+aidlc connect          # check and fix: git, the tracker's CLI, the MCP servers - Enter = yes
 aidlc connect --check  # report only
 ```
 
-**By hand.** These are the same steps `aidlc connect` takes.
+`aidlc join` runs it for you (Part E). After it installs a tool, open a new terminal and run it
+again; it continues with the next missing step.
 
-| You need | Install (Windows / macOS) | Sign in, with your own account |
-|---|---|---|
-| git push / pull | Git for Windows (includes Git Credential Manager) / `brew install git` | happens on your first `git push`: a browser window opens |
-| Azure DevOps by CLI | `winget install -e --id Microsoft.AzureCLI` / `brew install azure-cli`, then `az extension add --name azure-devops` | `az login`, then `az devops configure --defaults organization=<ado_org> project="<ado_project>"` |
-| GitHub by CLI | `winget install -e --id GitHub.cli` / `brew install gh` | `gh auth login --web` |
-| GitLab by CLI | `winget install -e --id GLab.GLab` / `brew install glab` | `glab auth login` |
-| Azure DevOps by MCP | Node.js 20+ (`winget install -e --id OpenJS.NodeJS.LTS`) | inside the agent, the first time it uses a board tool: a browser sign-in |
-| GitHub by MCP | the GitHub CLI (above) | set your own token once: `export GITHUB_TOKEN=$(gh auth token)` in `~/.bashrc`, or on Windows `setx GITHUB_TOKEN (gh auth token)` |
-| GitLab by MCP | nothing | inside the agent: a browser sign-in |
-
-**Where the MCP sign-in happens:**
-- Claude Code: `/mcp`
-- Gemini: `/mcp auth <server>`
-- Codex: `codex mcp login <server>`
-- Cursor: Settings → MCP
-- VS Code / Copilot: **Start** on the server in `.mcp.json`
-
-The server names are `azure-devops`, `github` and `gitlab`.
-
-On Windows with Claude Code, the Azure DevOps server needs a `cmd /c` wrapper. Add a personal
-override that is not committed:
-
-```sh
-claude mcp add --scope local azure-devops -- cmd /c npx -y @azure-devops/mcp <org>
-```
-
-`aidlc connect` prints this line with your organisation filled in.
-
-**CLI or MCP?**
-- `cli` is the default. It works with every agent, and the guardrails ask you before anything is
-  pushed or created.
-- `mcp` gives agents typed tools (work items, PRs, pipelines, wikis). It needs the agent to support
-  MCP.
-- With `both`, the workflows prefer MCP and fall back to the CLI.
-- Either way, the hooks ask you before an agent creates, updates, merges or runs anything, and they
-  refuse deletions.
+What it checks for Azure DevOps, GitHub and GitLab, CLI or MCP, where each sign-in is kept, what
+an agent may do once connected, and how to do every step by hand: **[CONNECT.md](CONNECT.md)**.
 
 ---
 
@@ -358,7 +323,7 @@ to do, and it answers with the next command.
 |---|---|---|
 | **BA** | `write-brd` (from your brief and attachments) → `review-artifact` → `write-prd` → `review-artifact` → `refine-backlog` → `write-story` | [guides/ba.md](guides/ba.md) |
 | **QA** | `test-plan` (from the same story) → `automate-tests` → `trace-check` → `raise-bug` when needed → `qa-signoff` | [guides/qa.md](guides/qa.md) |
-| **Developer** | `start-work <ID>` → `implement` → `explain-change` → **read the diff yourself** → `document-change` → `story-complete` → `create-pr` | [guides/developer.md](guides/developer.md) |
+| **Developer** | `start-work <ID>` → `implement` → `review-code` → `explain-change` → **read the diff yourself** → `document-change` → `story-complete` → `create-pr` | [guides/developer.md](guides/developer.md) |
 | **Architect** | `write-design` → `review-design`; `tech-stack-decision` and `write-adr` for decisions; `threat-model` for high-risk work | [guides/architect.md](guides/architect.md) |
 | **Tech lead** | curate `AGENTS.md` and `docs/memory.md`, roll out the gates, set the AI-review key in CI | [guides/tech-lead.md](guides/tech-lead.md) |
 | **PM / Scrum Master** | `sprint-plan` → `standup` daily → `sprint-review` + `status-report` (with `aidlc metrics`) | [guides/pm.md](guides/pm.md) |
@@ -385,11 +350,11 @@ Branch names carry the work item: `feat/12345-refund-api`, `fix/BUG-0007-login-l
 When Platform releases a new version:
 
 ```sh
-git -C ~/.aidlc fetch --depth 1 origin v0.5.2 && git -C ~/.aidlc checkout -q FETCH_HEAD   # the new tag
+git -C ~/.aidlc fetch --depth 1 origin v0.6.0 && git -C ~/.aidlc checkout -q FETCH_HEAD   # the new tag
 cd path/to/your-project
 aidlc sync .              # refreshes .aidlc/ (engine, stacks, workflows) to the new version
 aidlc doctor .
-git add .aidlc && git commit -m "chore: imark-aidlc 0.5.2"
+git add .aidlc && git commit -m "chore: imark-aidlc 0.6.0"
 ```
 
 **Changing the setup** (add an agent, switch on a gate, change CI): the tech lead runs

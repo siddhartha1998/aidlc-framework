@@ -1,6 +1,7 @@
 ---
 description: Open the pull request for the current branch — Azure DevOps, GitHub or GitLab — only after the developer's review is recorded, with the work item linked and an honest "not verified" section.
 role: dev
+next: fix-build qa-signoff
 phase: 6
 ---
 

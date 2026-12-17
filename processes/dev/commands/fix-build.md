@@ -1,6 +1,7 @@
 ---
 description: A pipeline failed — pull the failed run's logs from Azure Pipelines, GitHub Actions or GitLab CI under your own sign-in, find the root cause, classify it, reproduce it locally and fix it on the branch.
 role: dev
+next: create-pr story-complete
 phase: 5
 argument-hint: "[run id | PR number | branch]  (default: the latest failed run of the current branch)"
 ---

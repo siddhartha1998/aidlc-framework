@@ -1,6 +1,7 @@
 ---
 description: Plan a sprint from Definition-of-Ready stories only — capacity, velocity from history, dependencies and risks — written to the sprint file for the team to confirm.
 role: pm
+next: standup status-report
 phase: 3
 argument-hint: "<sprint name> [start date] [end date]"
 ---

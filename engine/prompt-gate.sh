@@ -96,10 +96,19 @@ work_state() {
   done
 }
 
-SUGGEST="End your reply with ONE short line in this form, and nothing more elaborate:
+SUGGEST_ONE="End your reply with ONE short line in this form, and nothing more elaborate:
   Next: <command or action> - <six words on why>
 Say it only if this turn actually moved the work forward. Skip it for a question,
 a dead end, or a turn where nothing changed - a suggestion after no progress is noise."
+SUGGEST=$SUGGEST_ONE
+# sug <workflow...> : SUGGEST becomes the list of commands that can follow this turn - the
+# step named above first, then the others that fit - kept to what this person's role runs.
+NROLE=""
+if [ "${AIDLC_ROLE_MODE:-off}" != off ]; then aidlc_role "$REPO"; NROLE=$AIDLC_ROLE; fi
+sug() {
+  aidlc_next_steps "$REPO" "${AIDLC_AGENT:-claude}" "$NROLE" "When this turn moved the work forward" "$@"
+  SUGGEST=${AIDLC_NEXT:-$SUGGEST_ONE}
+}
 
 # ---------------------------------------------------------------- exemption
 if [ -n "$EXEMPT" ]; then
@@ -112,6 +121,7 @@ fi
 
 # ---------------------------------------------------------------- Epic
 if [ "$CODE_ALLOWED" = no ]; then
+  sug refine-backlog write-story
   emit "[issue gate] ISSUE TYPE: EPIC ($BRANCH). NO CODE on this branch.
 
 An epic is a container, not a unit of work - its acceptance criteria live in its children,
@@ -131,9 +141,11 @@ if [ "$NEEDS_DESC" = no ]; then
   if [ -z "$SRCCHANGED" ]; then
     NEXT="Next for the developer: make the change. No description is needed for this type."
   elif [ -n "$DOCGAP" ]; then
+    sug document-change review-code explain-change
     NEXT="Next for the developer: /document-change - the existing feature document has not
 been brought up to date with the code it describes."
   else
+    sug story-complete review-code create-pr
     NEXT="Next for the developer: /story-complete - code and documents have both moved."
   fi
   emit "[issue gate] ISSUE TYPE: IMPROVEMENT ($BRANCH). No description required up front.
@@ -161,6 +173,7 @@ Never create or edit .aaid-story yourself - an exemption is a person's decision.
 $OVR_NOTE"
 
 if [ -z "$ID" ]; then
+  sug start-work
   emit "[issue gate] ISSUE TYPE: $TYPE ($SRC carries no work-item id).
 $RULE
 
@@ -172,6 +185,7 @@ fi
 DESC=$(desc_path "$ROOT" "$DESC_KIND" "$ID")
 
 if [ ! -f "$DESC" ]; then
+  if [ "$DESC_KIND" = bug ]; then sug raise-bug review-artifact; else sug write-story review-artifact; fi
   emit "[issue gate] ISSUE TYPE: $TYPE $ID - NO DESCRIPTION FILE.
 Expected $DESC
 $RULE
@@ -185,10 +199,13 @@ fi
 if [ "$DESC_KIND" = bug ]; then
   work_state
   if [ -z "$SRCCHANGED" ]; then
+    sug debug
     NEXT="Next for the developer: investigate. Record what you rule out in section 5 as you go."
   elif [ -n "$DOCGAP" ]; then
+    sug document-change review-code explain-change
     NEXT="Next for the developer: /document-change, then write the RCA in section 6 of $DESC."
   else
+    sug story-complete review-code create-pr
     NEXT="Next for the developer: /story-complete - confirm the RCA in section 6 is written."
   fi
   emit "[issue gate] ISSUE TYPE: BUG $ID.
@@ -214,6 +231,7 @@ ACS=$(sed -n '/^##[[:space:]]*3[.]/,/^##[[:space:]]*4[.]/p' "$DESC" \
       | grep -E '^[[:space:]]*-[[:space:]]+[*][*]AC-[0-9]+[*][*]' \
       | grep -c -v -E '<[a-zA-Z ]+>' || true)
 if [ "${ACS:-0}" -lt 1 ]; then
+  sug write-story review-artifact
   emit "[issue gate] ISSUE TYPE: $TYPE $ID - section 3 has NO WRITTEN ACCEPTANCE CRITERIA.
 Every bullet there is still the template placeholder form.
 $RULE
@@ -225,11 +243,14 @@ fi
 
 work_state
 if [ -z "$SRCCHANGED" ]; then
+  sug implement
   NEXT="Next for the developer: implement against those criteria. Nothing is changed yet."
 elif [ -n "$DOCGAP" ]; then
+  sug document-change review-code explain-change
   NEXT="Next for the developer: /document-change - feature source has changed and at least one
 docs/features/<area>.md has not. Review the code, apply what you find, then document."
 else
+  sug story-complete review-code explain-change create-pr
   NEXT="Next for the developer: /story-complete - code and documents have both moved, so the
 remaining step is to verify every criterion and fill in the record."
 fi

@@ -1,6 +1,7 @@
 ---
 description: Four-lens review (Skeptic, Builder, Breaker, Tester) of a PRD, story, ADR, test plan or threat model, with a READY / READY_WITH_FIXES / NOT_READY verdict written next to the artifact.
 role: all
+next: write-story test-plan start-work
 phase: 1-3
 argument-hint: "<path to the artifact, or a work-item id>"
 ---

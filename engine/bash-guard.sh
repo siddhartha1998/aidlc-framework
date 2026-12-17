@@ -66,7 +66,7 @@ CMD=$(json_field command)
 
 # Fast path: most commands (build, test, ls, cat, grep) touch nothing this guard cares about.
 # One grep here saves ~2s of process start-up per command on Windows.
-printf '%s' "$CMD" | grep -q -i -E '(^|[^a-z])(rm|rd|rmdir|del|erase|ri|remove-item|find|git|tee|sed|cp|mv|copy|move|ren|rename-item|move-item|copy-item|set-content|add-content|out-file|new-item|ni|sc|ac|install|ln|truncate|dd|touch|chmod|python3?|py|node|perl|ruby|mkfs[.a-z0-9]*|format|format-volume|diskpart|clear-disk|initialize-disk|remove-partition|shutdown|stop-computer|restart-computer|terraform|helm|kubectl|az|gh|glab|dotnet|ng|npx|sqlcmd|psql|mysql|sqlite3|invoke-sqlcmd|osql|curl|wget|invoke-webrequest|iwr|invoke-restmethod|irm|https?|npm|pnpm|yarn|powershell|pwsh|bash|sh|cmd)([^a-z]|$)|>' || exit 0
+printf '%s' "$CMD" | grep -q -i -E '(^|[^a-z])(rm|rd|rmdir|del|erase|ri|remove-item|find|git|aidlc|aidlc\.cmd|tee|sed|cp|mv|copy|move|ren|rename-item|move-item|copy-item|set-content|add-content|out-file|new-item|ni|sc|ac|install|ln|truncate|dd|touch|chmod|python3?|py|node|perl|ruby|mkfs[.a-z0-9]*|format|format-volume|diskpart|clear-disk|initialize-disk|remove-partition|shutdown|stop-computer|restart-computer|terraform|helm|kubectl|az|gh|glab|dotnet|ng|npx|sqlcmd|psql|mysql|sqlite3|invoke-sqlcmd|osql|curl|wget|invoke-webrequest|iwr|invoke-restmethod|irm|https?|npm|pnpm|yarn|powershell|pwsh|bash|sh|cmd)([^a-z]|$)|>' || exit 0
 CWD=$(json_field cwd); [ -n "$CWD" ] || CWD="$REPO"
 
 . "$HOOKDIR/aidlc-config.sh"
@@ -170,7 +170,7 @@ check_delete_targets() {  # check_delete_targets <what> <targets...>
 # ---------------------------------------------------------------- protected paths
 is_protected() {
   case "$(norm "$1")" in
-    */.claude/*|.claude/*|.claude|*/.claude|*/.githooks*|.githooks*|*.aaid-story|*azure-pipelines*.yml|*codeowners|*.gitattributes|*/.aidlc/*|.aidlc/*|*aidlc.yaml|*/.gemini/settings.json|.gemini/settings.json|*/.codex/*|.codex/*|*/.cursor/hooks.json|.cursor/hooks.json|*.mcp.json|*/.cursor/mcp.json|.cursor/mcp.json|*/.vscode/mcp.json|.vscode/mcp.json|*/.github/hooks/*|.github/hooks/*|*/.github/workflows/*|.github/workflows/*|*.gitlab-ci.yml|*/imark-aidlc/policy.yaml) return 0 ;;
+    */.git/*|.git/*|*/.claude/*|.claude/*|.claude|*/.claude|*/.githooks*|.githooks*|*.aaid-story|*azure-pipelines*.yml|*codeowners|*.gitattributes|*/.aidlc/*|.aidlc/*|*aidlc.yaml|*/.gemini/settings.json|.gemini/settings.json|*/.codex/*|.codex/*|*/.cursor/hooks.json|.cursor/hooks.json|*.mcp.json|*/.cursor/mcp.json|.cursor/mcp.json|*/.vscode/mcp.json|.vscode/mcp.json|*/.github/hooks/*|.github/hooks/*|*/.github/workflows/*|.github/workflows/*|*.gitlab-ci.yml|*/imark-aidlc/policy.yaml) return 0 ;;
   esac
   aidlc_is_protected_extra "$(printf '%s' "$1" | tr '\\' '/')" && return 0
   return 1
@@ -246,6 +246,13 @@ analyse() {
     [ $# -gt 0 ] || continue
     verb=$(printf '%s' "$1" | tr 'A-Z' 'a-z' | sed 's#.*[/\\]##; s#\.exe$##'); shift
     L=$(printf '%s ' "$@" | tr 'A-Z' 'a-z')
+
+    # The role is the person's decision: the agent never runs 'aidlc role <role>' or
+    # 'aidlc join --role' (also as sh .../aidlc role ..., .aidlc\aidlc.cmd role ...). Showing it passes.
+    case "$verb $L" in
+      *"aidlc role "[a-z]*|*"aidlc.cmd role "[a-z]*|*"aidlc join "*"--role"*|*"aidlc.cmd join "*"--role"*)
+        deny "changing the role is the person's decision - run 'aidlc role <role>' yourself, outside the agent." ;;
+    esac
 
     # A command handed to another shell is analysed too: powershell -Command "...", bash -c "...".
     case "$verb" in powershell|pwsh|bash|sh|cmd)
@@ -334,6 +341,29 @@ analyse() {
           done
           break
         done ;;
+    esac
+
+    # ---- the person's role and git identity: chosen by the person, never by the agent.
+    # The role (git config aidlc.role) decides what the agent may change, and the architect role
+    # is granted by the git email being listed in aidlc.yaml - so an agent that changed either
+    # could give itself more rights. Reading them passes.
+    # ('aidlc role <role>' itself is checked before the shell unwrap above: sh .../aidlc role dev)
+    if [ "$verb" = git ]; then
+      case " $L" in
+        *" config "*" --get"*|*" config "*" --list"*|*" config "*" -l "*) ;;
+        *" config "*"aidlc.role "[!\ ]*|*" config "*"--unset"*"aidlc.role"*|*" config "*"--remove-section"*" aidlc"*|*" config "*"--edit"*|*" config "*" -e "*)
+          deny "the role (git config aidlc.role) is the person's decision - run 'aidlc role <role>' yourself, outside the agent." ;;
+        *" config "*"user.email "[!\ ]*|*" config "*"user.name "[!\ ]*|*" config "*"--unset"*"user.email"*|*" config "*"--unset"*"user.name"*)
+          deny "changing the git identity (user.email / user.name) is the person's decision: commits are signed with it and the architect role is granted by it. Set it yourself." ;;
+      esac
+    fi
+
+    # ---- deleting a repository or a project through an API (curl, gh api, az devops invoke...)
+    case " $L " in
+      *" -x delete "*|*" --request delete "*|*" -method delete "*|*" --method delete "*|*" --http-method delete "*|*" -method 'delete' "*)
+        if printf '%s' "$L" | grep -q -E 'repos/[^/ ?"]+/[^/ ?"]+([ ?"]|$)|_apis/git/repositories/[^/ ?"]+([ ?"]|$)|_apis/projects/[^/ ?"]+([ ?"]|$)|api/v4/(projects|groups)/[^/ ?"]+([ ?"]|$)|--resource (repositories|projects)( |$)'; then
+          deny "this deletes a repository or a project through the API. Deleting a repository is never the agent's job - a person does it in the web UI, deliberately."
+        fi ;;
     esac
 
     # ---- git

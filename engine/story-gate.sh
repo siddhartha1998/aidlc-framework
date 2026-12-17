@@ -63,11 +63,11 @@ hard_deny() {
 # disable every gate in this directory. A person edits them by hand and gets them reviewed;
 # CODEOWNERS on these paths makes that review mandatory.
 case "$FILE" in
-  */.claude/*|*/.githooks/*|*/.aaid-story|*/azure-pipelines*.yml|*/CODEOWNERS|*/.gitattributes|*/.aidlc/*|*/aidlc.yaml|*/.gemini/settings.json|*/.codex/*|*/.cursor/hooks.json|*/.mcp.json|*/.cursor/mcp.json|*/.vscode/mcp.json|*/.github/mcp.json|*/.github/hooks/*|*/.github/workflows/*|*/.gitlab-ci.yml|*/imark-aidlc/policy.yaml)
+  */.git/*|*/.claude/*|*/.githooks/*|*/.aaid-story|*/azure-pipelines*.yml|*/CODEOWNERS|*/.gitattributes|*/.aidlc/*|*/aidlc.yaml|*/.gemini/settings.json|*/.codex/*|*/.cursor/hooks.json|*/.mcp.json|*/.cursor/mcp.json|*/.vscode/mcp.json|*/.github/mcp.json|*/.github/hooks/*|*/.github/workflows/*|*/.gitlab-ci.yml|*/imark-aidlc/policy.yaml)
     hard_deny "Blocked: $FILE is a guardrail file, and the agent may not change its own guardrails.
 
 Protected: every agent hook config (.claude/, .gemini/settings.json, .codex/, .cursor/hooks.json, MCP server configs (.mcp.json, .cursor/mcp.json),
-.github/hooks/), CI files (.github/workflows/, .gitlab-ci.yml), .githooks/, azure-pipelines*.yml, CODEOWNERS,
+.github/hooks/), CI files (.github/workflows/, .gitlab-ci.yml), .git/ (its config holds your role), .githooks/, azure-pipelines*.yml, CODEOWNERS,
 .gitattributes, aidlc.yaml and .aidlc/ (this project's guardrail settings), and .aaid-story.
 
 If this change is genuinely needed, tell the developer exactly what to change and why, and let

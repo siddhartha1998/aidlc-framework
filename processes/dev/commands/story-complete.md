@@ -1,6 +1,7 @@
 ---
 description: Close out a story — walk every criterion and edge case, run build, tests, code and security standards and the trace check, get an independent code review, document, and record honestly.
 role: dev
+next: create-pr review-code
 phase: 4
 ---
 

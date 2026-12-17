@@ -14,6 +14,7 @@
 
 set -u
 AGENT=${1:-claude}; EVENT=${2:-}
+export AIDLC_AGENT="$AGENT"   # prompt-gate.sh writes the next commands the way this agent runs them
 case "$0" in */*) HOOKDIR=${0%/*} ;; *) HOOKDIR=. ;; esac
 RAW=$(cat)
 . "$HOOKDIR/aidlc-config.sh"
@@ -102,7 +103,7 @@ eval "$(printf '%s' "$RAW" | awk -v ev="$EVENT" '
     # cat, grep - is answered without starting another process. DESTR: the prompt contains a
     # deleting verb, the only prompts the intent guard can refuse.
     lc = tolower(command)
-    risky = (lc ~ /(^|[^a-z])(rm|rd|rmdir|del|erase|ri|remove-item|find|git|tee|sed|cp|mv|copy|move|ren|rename-item|move-item|copy-item|set-content|add-content|out-file|new-item|ni|sc|ac|install|ln|truncate|dd|touch|chmod|python3?|py|node|perl|ruby|mkfs[.a-z0-9]*|format|format-volume|diskpart|clear-disk|initialize-disk|remove-partition|shutdown|stop-computer|restart-computer|terraform|helm|kubectl|az|gh|glab|sqlcmd|psql|mysql|sqlite3|invoke-sqlcmd|osql|curl|wget|invoke-webrequest|iwr|invoke-restmethod|irm|https?|powershell|pwsh|bash|sh|cmd)([^a-z]|$)/ || lc ~ />/) ? 1 : 0
+    risky = (lc ~ /(^|[^a-z])(rm|rd|rmdir|del|erase|ri|remove-item|find|git|aidlc|aidlc\.cmd|tee|sed|cp|mv|copy|move|ren|rename-item|move-item|copy-item|set-content|add-content|out-file|new-item|ni|sc|ac|install|ln|truncate|dd|touch|chmod|python3?|py|node|perl|ruby|mkfs[.a-z0-9]*|format|format-volume|diskpart|clear-disk|initialize-disk|remove-partition|shutdown|stop-computer|restart-computer|terraform|helm|kubectl|az|gh|glab|sqlcmd|psql|mysql|sqlite3|invoke-sqlcmd|osql|curl|wget|invoke-webrequest|iwr|invoke-restmethod|irm|https?|powershell|pwsh|bash|sh|cmd)([^a-z]|$)/ || lc ~ />/) ? 1 : 0
     # Build tools only matter for the sub-commands bash-guard.sh acts on: dotnet ef / new,
     # (p)npm/yarn publish, ng / npx generate. dotnet build, npm test, ng serve stay fast.
     if (lc ~ /(^|[^a-z])dotnet[ \t]+(ef|new)([^a-z]|$)/ || lc ~ /(^|[^a-z])(npm|pnpm|yarn)[ \t]+(un)?publish/ || lc ~ /(^|[^a-z])(ng|npx)[ \t].*(generate|[ \t]g[ \t])/) risky = 1
@@ -208,7 +209,7 @@ NL='
 # project's source extensions, and the config-like files a secret can hide in.
 is_protected() {
   case "$1" in
-    */.claude/*|*/.githooks/*|*/.aaid-story|*/azure-pipelines*.yml|*/CODEOWNERS|*/.gitattributes|*/.aidlc/*|*/aidlc.yaml|*/.gemini/settings.json|*/.codex/*|*/.cursor/hooks.json|*/.mcp.json|*/.cursor/mcp.json|*/.vscode/mcp.json|*/.github/mcp.json|*/.github/hooks/*|*/.github/workflows/*|*/.gitlab-ci.yml|*/imark-aidlc/policy.yaml) return 0 ;;
+    */.git/*|*/.claude/*|*/.githooks/*|*/.aaid-story|*/azure-pipelines*.yml|*/CODEOWNERS|*/.gitattributes|*/.aidlc/*|*/aidlc.yaml|*/.gemini/settings.json|*/.codex/*|*/.cursor/hooks.json|*/.mcp.json|*/.cursor/mcp.json|*/.vscode/mcp.json|*/.github/mcp.json|*/.github/hooks/*|*/.github/workflows/*|*/.gitlab-ci.yml|*/imark-aidlc/policy.yaml) return 0 ;;
   esac
   aidlc_is_protected_extra "$1"
 }
@@ -230,6 +231,7 @@ prompt_context() {
     _ok=1; T0=0; [ -f "$C.t" ] && read -r T0 < "$C.t"
     [ $((NOW - ${T0:-0})) -lt 600 ] || _ok=0
     [ "$GITDIR/HEAD" -nt "$C" ] && _ok=0
+    [ -f "$GITDIR/config" ] && [ "$GITDIR/config" -nt "$C" ] && _ok=0   # the role changed: so do the next steps
     [ -f "$EDITS/$SID.txt" ] && [ "$EDITS/$SID.txt" -nt "$C" ] && _ok=0
     W="${AIDLC_PLANNING_ROOT:-$PROJECT}/$AIDLC_WORK_DIR"
     if [ $_ok = 1 ] && [ -d "$W" ]; then
@@ -256,27 +258,39 @@ role_refuse() {  # role_refuse : DENY (enforce) or ASK (warn) with the role mess
   else ASK="[aidlc warn mode - roles are being adopted; approve to proceed]
 $AIDLC_ROLE_MSG"; fi
 }
-role_prompt() {  # the workflow named in the prompt must be one this role runs
-  _w=$PROMPT; _n=""
-  while :; do case "$_w" in [" 	
-"]*) _w=${_w#?} ;; *) break ;; esac; done
+prompt_workflow() {  # WFN: the workflow the prompt runs (/name, /aidlc:name, "run the name workflow"), or ""
+  _w=$PROMPT; WFN=""
+  while :; do case "$_w" in [[:space:]]*) _w=${_w#?} ;; *) break ;; esac; done
   case "$_w" in
-    /*) _n=${_w#/}; _n=${_n%%[" 	
-"]*}; _n=${_n#aidlc:} ;;
-    *[Ww]orkflow*) _n=$(printf '%s' "$_w" | sed -n 's/.*[Rr]un the \([A-Za-z0-9-]*\) workflow.*/\1/p' | head -1) ;;
+    /*) WFN=${_w#/}; WFN=${WFN%%[[:space:]]*}; WFN=${WFN#aidlc:} ;;
+    *[Ww]orkflow*) WFN=$(printf '%s' "$_w" | sed -n 's/.*[Rr]un the \([A-Za-z0-9-]*\) workflow.*/\1/p' | head -1) ;;
   esac
+  case "$WFN" in *[!A-Za-z0-9-]*) WFN="" ;; esac
+  [ -n "$WFN" ] && [ -f "$PROJECT/.aidlc/workflows/$WFN.md" ] || WFN=""
+}
+role_prompt() {  # the workflow named in the prompt must be one this role runs
   aidlc_role "$PROJECT"; aidlc_role_scope
   append CTX "[aidlc role] Your role on this PC: $AIDLC_ROLE_SCOPE.${AIDLC_ROLE_NOTE:+ $AIDLC_ROLE_NOTE}"
-  [ -n "$_n" ] && [ -f "$PROJECT/.aidlc/workflows/$_n.md" ] || return 0
-  _lab=""; _i=0
-  while IFS= read -r _l && [ $_i -lt 12 ]; do _i=$((_i+1))
-    case "$_l" in role:*) _lab=${_l#role:}; _lab=${_lab# }; case "$_lab" in *[[:cntrl:]]) _lab=${_lab%?} ;; esac; break ;; esac
-  done < "$PROJECT/.aidlc/workflows/$_n.md"
+  [ -n "$WFN" ] || return 0; _n=$WFN
+  aidlc_wf_field "$PROJECT/.aidlc/workflows/$_n.md" role; _lab=$_v
   aidlc_role_cmd_allows "$AIDLC_ROLE" "$_lab" && return 0
   _m="[aidlc role] $_n is a workflow for the $([ "$_lab" = arch ] && echo architect || echo "$_lab") role, and your role on this PC is $AIDLC_ROLE. Ask someone in that role to run it, or, if you hold it, choose it: aidlc role <role>.${AIDLC_ROLE_NOTE:+
 $AIDLC_ROLE_NOTE}"
   if [ "$AIDLC_ROLE_MODE" = enforce ]; then BLOCK=$_m; aidlc_audit "block-role: $AIDLC_ROLE ran $_n"
   else append CTX "$_m (warn mode: say this to the person before you start)"; fi
+}
+
+next_prompt() {  # a workflow ran: the commands its front matter lists under next:, for this role
+  [ -n "$WFN" ] || return 0
+  aidlc_wf_field "$PROJECT/.aidlc/workflows/$WFN.md" next; _nx=$_v
+  [ -n "$_nx" ] || return 0
+  _ro=""; [ "$AIDLC_ROLE_MODE" != off ] && { [ -n "${AIDLC_ROLE:-}" ] || aidlc_role "$PROJECT"; _ro=$AIDLC_ROLE; }
+  set -f; aidlc_next_steps "$PROJECT" "$AGENT" "$_ro" "When the $WFN workflow is done" $_nx
+  [ -n "$AIDLC_NEXT" ] || return 0
+  # One list, not two: the workflow's own list wins over the issue gate's general one (always last).
+  case "$CTX" in *"[aidlc next]"*) CTX=${CTX%%"[aidlc next]"*} ;; esac
+  append CTX "$AIDLC_NEXT (This list replaces the Next: line the workflow and the issue gate describe; the workflow's own Next: step goes first.)"
+  return 0
 }
 
 dispatch() {
@@ -285,8 +299,10 @@ dispatch() {
     prompt)
       canon_for ""
       [ "$DESTR" = 1 ] && aidlc_guard_on guard_intent && run intent-guard.sh "$CANON"
+      prompt_workflow
       [ -z "$BLOCK" ] && [ "$AIDLC_ROLE_MODE" != off ] && role_prompt
       [ -z "$BLOCK" ] && aidlc_guard_on guard_prompt_context && prompt_context
+      [ -z "$BLOCK" ] && next_prompt
       ;;
     pre-edit)
       if [ "$AIDLC_ROLE_MODE" != off ]; then

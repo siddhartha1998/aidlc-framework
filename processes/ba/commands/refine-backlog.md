@@ -1,6 +1,7 @@
 ---
 description: Break an epic or PRD area into INVEST stories, estimate them, check each against the Definition of Ready, and optionally create them in the tracker after confirmation.
 role: ba
+next: write-story sync-board sprint-plan
 phase: 3
 argument-hint: "<epic id | BR range | planning doc>"
 ---

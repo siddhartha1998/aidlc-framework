@@ -1,6 +1,7 @@
 ---
 description: Write one story.md with Given/When/Then acceptance criteria, an edge-case table and a requirement link — the description the story gate requires before any code is generated.
 role: ba
+next: review-artifact test-plan write-design
 phase: 3
 argument-hint: "<story id> [FR-n or one-line ask]"
 ---

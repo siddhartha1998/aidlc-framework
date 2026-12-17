@@ -3,6 +3,50 @@
 All notable changes to imark-aidlc. Versions follow [semver](https://semver.org): a project
 bumps its pinned version deliberately with `aidlc sync`.
 
+## 0.6.0 — next-step suggestions, repository-deletion and role-escalation guardrails, simpler `aidlc connect`, faster init
+
+**The agent ends with what you can run next.** After a workflow (`/implement`, `/aidlc:write-prd`,
+"run the test-plan workflow") or any request that changed something, the reply ends with a short
+*Next steps* list — e.g. after `/implement`: `/review-code`, `/explain-change`,
+`/document-change`, `/story-complete` — best fit first, each with a reason. Only workflows your
+role runs are offered; the others are named under *Hand over to* with their role (a QA engineer
+sees `/implement (dev)`, not a command to run). Commands are written the way each agent runs
+them (`/name`, Gemini `/aidlc:name`, Codex "run the name workflow"). Each workflow lists what
+follows it in a new `next:` front-matter line; for free-form prompts the issue gate picks the list
+from the branch's state (nothing built yet, code without docs, code and docs done). Claude Code,
+Gemini and Codex get the list from the prompt hook; Cursor and Copilot follow the same rule in
+`AGENTS.md`.
+- **New workflow `/review-code`** (developer): an independent review of the current change at any
+  point of the build — the code-reviewer and, for `high_risk_paths`, security-reviewer agents —
+  that reports blocking / should-fix / consider findings and changes nothing.
+
+**Fixed:** `aidlc join` stopped with "CHECK: unbound variable" when a tracker CLI was missing;
+on Git for Windows, vendored workflows kept CRLF and `aidlc doctor` then reported each one as
+edited locally (the CR check needed `grep -U`).
+
+**Guardrails added**
+- **Deleting a repository or a project through the API is refused**, not just asked: a `DELETE`
+  to `repos/<owner>/<repo>` (GitHub), `_apis/git/repositories/<id>` or `_apis/projects/<id>`
+  (Azure DevOps), `api/v4/projects|groups/<id>` (GitLab), by `curl`, `gh api`, `glab api`,
+  `Invoke-RestMethod` or `az devops invoke --resource repositories|projects`. (`az repos delete`,
+  `gh repo delete`, `glab repo delete`, MCP delete tools and prompts such as "delete the repo"
+  were already refused.) Other API `DELETE`s still ask.
+- **The agent cannot change the person's role or git identity**: `aidlc role <role>`,
+  `aidlc join --role`, `git config aidlc.role` (set, `--unset`, `--edit`), `git config
+  user.email|user.name` (the architect role is granted by the email), and any write to `.git/`
+  (edit tool or shell) are refused. Reading them passes. `.git/` is now a protected path.
+
+**`aidlc connect` does more of the setup itself**, each step a Y/n question: it installs a
+missing `az`, `gh`, `glab` or Node.js (winget / brew), takes `GITHUB_TOKEN` from the person's
+`gh` sign-in, and adds the Windows Claude Code `cmd /c` override for the Azure DevOps MCP
+server. New guide: [docs/CONNECT.md](docs/CONNECT.md) (what it checks per tracker, CLI vs MCP,
+where sign-ins are kept, what an agent may do once connected, troubleshooting, by hand).
+
+**init is about 4x faster on Windows** (132 s → 29 s for a single repo without the self-test):
+the workflow list and its metadata are read once (one awk), stack detection is one awk, vendored
+files are copied and hashed in one process per folder, `aidlc.yaml` keys are read with one
+process, and output lines and file writes start no processes.
+
 ## 0.5.2 — installer fixes
 
 - **`install.ps1` no longer stops on git's "Note: switching to ..." message.** Windows

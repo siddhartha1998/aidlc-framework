@@ -1,6 +1,7 @@
 ---
 description: Automate the story's test-plan cases in the project's own test framework, tag each test <ID>:TC-n, run them, and record Automated and Result in the plan.
 role: qa
+next: trace-check qa-signoff
 phase: 5
 argument-hint: "<story id> [TC ids]"
 ---

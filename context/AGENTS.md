@@ -73,7 +73,7 @@ The exact commands, paths and thresholds live in `aidlc.yaml`. Read it rather th
 ```
 BA: import-sources → write-brd → write-prd → refine-backlog → write-story → sync-board  (review-artifact each, until READY)
 QA: test-plan (from the same criteria)                     ┐
-Dev: start-work → implement → explain-change → [the developer reviews the diff] ┘
+Dev: start-work → implement → review-code → explain-change → [the developer reviews the diff] ┘
      → document-change → story-complete → create-pr
 QA: automate-tests → trace-check → qa-signoff
 Ops: release-plan → go-live-check        PM: sprint-plan · standup · sprint-review
@@ -98,5 +98,25 @@ When someone asks you to run a workflow by name ("run write-story", "/start-work
 qa-signoff for 1234"), **read `.aidlc/workflows/<name>.md` and follow it step by step**. Each
 step says what to read, what to ask, what to write, and where. Use the paths and commands from
 `aidlc.yaml`, never from memory.
+
+**End with the next steps.** When a workflow — or any request that changed something — is done,
+finish your reply with a short list of what the person can run next, instead of a single line:
+
+```
+Next steps:
+  /review-code - an independent look at the diff (recommended)
+  /explain-change - walk through what was generated
+  /document-change - the feature doc has not moved yet
+Hand over to: /test-plan (qa)
+```
+
+Take the commands from the `next:` line at the top of the workflow you just ran (for free-form
+work: what fits the state — nothing built yet `/implement`; code changed `/review-code`,
+`/explain-change`, `/document-change`; code and docs done `/story-complete`, then `/create-pr`).
+Offer only workflows the person's role runs (`git config aidlc.role`; each workflow's `role:`
+line), and name the others under *Hand over to* with their role. Put the best fit first, give each
+a reason of a few words, and do not run them yourself — the person chooses. Leave the list out
+after a question, a dead end or a stop to ask. When a hook gives you an `[aidlc next]` list,
+use that one.
 
 {{WORKFLOW_INDEX}}

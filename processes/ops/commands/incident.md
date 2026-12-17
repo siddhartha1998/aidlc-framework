@@ -1,6 +1,7 @@
 ---
 description: Run a blameless incident record and postmortem — severity, impact, timeline, detection, five-whys root cause, contributing factors, owned actions — and propose project-memory entries.
 role: ops
+next: raise-bug remember
 phase: 8
 argument-hint: "[short symptom] [--postmortem <file>]"
 ---
