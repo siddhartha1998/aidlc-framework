@@ -89,6 +89,9 @@
 - **Tested**: what you ran, and what it proved. A test that passes before *and* after the
   fix is not covering this bug — revert the fix and confirm the test fails.
 - **Blast radius**: what else touches this code path.
+- **Developer review**: <what YOU checked in the diff. Not the agent's self-review — yours. CI
+  will not pass the pull request until this says something, and the agent must never fill it in.>
+- **Reviewed by**: <your name>  <date>
 
 ## 8. What was NOT verified
 

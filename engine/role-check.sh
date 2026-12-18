@@ -9,12 +9,43 @@
 # A merge, cherry-pick, revert or rebase is skipped: it brings in other people's reviewed work,
 # not this person's change. git commit --no-verify skips any hook, so the guarantee is the
 # pull request: branch policy with path-based required reviewers (docs/guides/tech-lead.md).
+#
+# role-check.sh --ci <base-ref> — the pull-request half. In CI the one role tied to an identity is
+# the architect (an email in aidlc.yaml architects), so: every commit in the pull request that
+# changes an architecture decision (ADR, design, threat model, aidlc.yaml) must be authored by an
+# architect. The list is read from the TARGET branch, so a pull request cannot add its own author.
+# Other roles are each person's own choice on their PC; the pull request review (CODEOWNERS /
+# required reviewers) is their guarantee.
 set -u
-[ "${1:-}" = --staged ] || { echo "usage: role-check.sh --staged" >&2; exit 2; }
+case "${1:-}" in --staged|--ci) ;; *) echo "usage: role-check.sh --staged | --ci <base-ref>" >&2; exit 2 ;; esac
 . "$(dirname "$0")/aidlc-config.sh"
 TOP=$(git rev-parse --show-toplevel 2>/dev/null) || exit 0
 aidlc_load "$TOP"
-[ "$AIDLC_ROLE_MODE" != off ] || exit 0
+[ "$AIDLC_ROLE_MODE" != off ] || { [ "$1" = --ci ] && echo "role-check: off (role_mode in aidlc.yaml)"; exit 0; }
+
+if [ "$1" = --ci ]; then
+  BASE=${2:-}; [ -n "$BASE" ] || { echo "usage: role-check.sh --ci <base-ref>" >&2; exit 2; }
+  ARCH=$(git -C "$TOP" show "$BASE:aidlc.yaml" 2>/dev/null | sed -n 's/^architects:[[:space:]]*//p' | head -1 | sed 's/[[:space:]]#.*$//' | tr -d '\r' | tr 'A-Z,' 'a-z ')
+  [ -n "$ARCH" ] || ARCH=$(printf '%s' "$AIDLC_ARCHITECTS" | tr 'A-Z,' 'a-z ')
+  BAD=""
+  for c in $(git -C "$TOP" log --no-merges --format=%H "$BASE..HEAD" 2>/dev/null); do
+    e=$(git -C "$TOP" log -1 --format=%ae "$c" | tr 'A-Z' 'a-z')
+    case " $ARCH " in *" $e "*) continue ;; esac
+    for f in $(git -C "$TOP" diff-tree --no-commit-id --name-only -r "$c"); do
+      aidlc_role_kind "$f" ""
+      [ "$AIDLC_KIND" = arch ] && BAD="$BAD
+    $(printf '%s' "$c" | cut -c1-8) $e: $f"
+    done
+  done
+  if [ -z "$BAD" ]; then echo "role-check: no architecture decision changed by anyone outside aidlc.yaml architects"; exit 0; fi
+  [ "$AIDLC_ROLE_MODE" = enforce ] && v="fails" || v="WARNING (role_mode: warn - not failing the build)"
+  echo "role-check $v: architecture decisions (ADR, design, threat model, aidlc.yaml) changed by commits whose author is not in the target branch's aidlc.yaml architects (${ARCH:-none listed}):"
+  printf '%s\n' "$BAD" | sed '/^$/d'
+  echo "  An architect makes or approves these changes. To add an architect, an architect changes aidlc.yaml architects in its own pull request."
+  [ -n "${TF_BUILD:-}" ] && echo "##vso[task.logissue type=$([ "$AIDLC_ROLE_MODE" = enforce ] && echo error || echo warning)]AIDLC role check: architecture decisions changed by a non-architect"
+  [ "$AIDLC_ROLE_MODE" = enforce ] && exit 1
+  exit 0
+fi
 GD=$(git rev-parse --absolute-git-dir 2>/dev/null)
 for m in MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD rebase-merge rebase-apply; do [ -e "$GD/$m" ] && exit 0; done
 

@@ -3,6 +3,35 @@
 All notable changes to imark-aidlc. Versions follow [semver](https://semver.org): a project
 bumps its pinned version deliberately with `aidlc sync`.
 
+## 0.7.0 — the pull request enforces the process: work item, commits, developer sign-off, architects
+
+Until now "no acceptance criteria, no code" bound only an agent running the hooks, and roles only
+the agent and the pre-commit hook. Code typed by hand, written in an agent without hooks, or
+committed with `--no-verify` reached the pull request unchecked. CI now checks it, where nobody can
+skip it:
+
+- **Work-item check** (`work_item_mode`, new key; `init` writes `enforce` for a new project, `warn`
+  for an existing one; `off` when missing): the branch is `<type>/<ID>-<slug>` (improvements such as
+  `chore/` may omit the id; `main`, `develop`, `release/*` and dependency bots are not checked); the
+  story or bug exists, a story with written acceptance criteria; no code on an epic branch; every
+  commit follows the commit standard; and when code changed, **Developer review** and **Reviewed
+  by** in the Implementation record are filled in. Stories in a separate planning repo: check it
+  out next to the service repo in CI, or only the branch and commits are checked.
+- **The agent cannot sign off for the developer.** Writing a filled-in *Developer review* or
+  *Reviewed by* is refused in every agent (edit, whole-file write, Codex patch, Copilot); edits
+  around an existing sign-off, and rewrites that keep it, pass. The bug template gains both fields.
+- **Role check in CI** (`role-check.sh --ci`, follows `role_mode`): commits that change an ADR, a
+  design, a threat model or `aidlc.yaml` must be authored by an email in `architects:`, read from
+  the **target** branch so a pull request cannot add its own author.
+- **CODEOWNERS**: on GitHub and GitLab, `aidlc init` writes one from `architects:` (architecture
+  decisions and guardrail files); on Azure Repos it says to add path-based required reviewers.
+  `aidlc doctor` warns when it is missing.
+- The CI templates (Azure, GitHub, GitLab) run both checks; `aidlc sync` vendors
+  `work-item-check.sh`. Existing projects: add `work_item_mode: warn` to `aidlc.yaml`, run
+  `aidlc sync`, and copy the two new steps from the framework's `ci/` template into your pipeline.
+- Fixed: the hook's duplicate-call replay keyed an edit only by its file, so two different edits
+  to one file within 10 seconds shared one decision; the key now includes the sign-off lines.
+
 ## 0.6.0 — next-step suggestions, repository-deletion and role-escalation guardrails, simpler `aidlc connect`, faster init
 
 **The agent ends with what you can run next.** After a workflow (`/implement`, `/aidlc:write-prd`,

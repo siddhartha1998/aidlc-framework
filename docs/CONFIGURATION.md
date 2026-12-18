@@ -27,9 +27,10 @@ Loader: `.aidlc/hooks/aidlc-config.sh` (`aidlc_load`). Variables are exported as
 | `gate_mode` | `observe` · `warn` · `enforce` | `enforce` (`init` writes `observe` for an existing repo) | story-gate, bash-guard (story part), doc-stop-gate | **Process** gates only. `observe` logs to `.git/aidlc-audit.log`; `warn` asks the developer; `enforce` refuses. Protected-file and destructive-command guards always enforce. |
 | `security_mode` | `warn` · `enforce` | `enforce` | security-check (fixed points 1–2), quality-gate | `warn` reports findings without blocking the agent. Pre-commit and CI always enforce. |
 | `trace_mode` | `off` · `warn` · `enforce` | `warn` | trace-check, CI | AC → test case → test code. `enforce` fails the PR on any gap. |
-| `role_mode` | `off` · `warn` · `enforce` | `off` when missing (`init` writes `enforce` for a new repo, `warn` for an existing one) | aidlc-hook (edits, prompts), bash-guard, role-check (pre-commit) | Per-person roles, chosen with `aidlc join` / `aidlc role` (git config `aidlc.role`, never committed). Architect: everything; dev: all but ADRs, designs, threat models, `aidlc.yaml`; qa: test code and documents; ops: CI/CD and deployment files and documents; ba, pm: documents only. [ROLES.md](ROLES.md) |
+| `role_mode` | `off` · `warn` · `enforce` | `off` when missing (`init` writes `enforce` for a new repo, `warn` for an existing one) | aidlc-hook (edits, prompts), bash-guard, role-check (pre-commit and CI) | Per-person roles, chosen with `aidlc join` / `aidlc role` (git config `aidlc.role`, never committed). Architect: everything; dev: all but ADRs, designs, threat models, `aidlc.yaml`; qa: test code and documents; ops: CI/CD and deployment files and documents; ba, pm: documents only. [ROLES.md](ROLES.md) |
 | `architects` | git emails | the email of whoever ran `aidlc init` | the same | Who may take the architect role. Add people by PR. |
 | `ready_gate` | `on` · `off` | `off` when missing (`init` writes `on` with the BA process) | story-gate | Code only for a story whose **Readiness** row is `ready`, which `/review-artifact` sets only on a READY verdict. Honours `gate_mode`. |
+| `work_item_mode` | `off` · `warn` · `enforce` | `off` when missing (`init`: `enforce` new, `warn` existing) | work-item-check, CI | Every PR: the branch is `<type>/<ID>-<slug>` (improvements such as `chore/` may omit the id; `main`, `develop`, `release/*` and dependency bots are not checked); its story or bug exists, a story with written acceptance criteria; every commit follows the commit standard; and when code changed, **Developer review** and **Reviewed by** in the Implementation record are filled in. The agent is refused writing those two fields. Stories in a separate planning repo: check it out next to the service repo in CI, or only the branch and commits are checked. |
 | `design_mode` | `off` · `warn` · `enforce` | `off` when missing (`init`: `enforce` new, `warn` existing) | design-check, CI | A PR touching `high_risk_paths` must add an ADR or threat model, or name an existing ADR (`ADR-0007`) in a commit message or the branch's story, or have `threat-model.md` in the story folder. |
 | `coverage_mode` | `off` · `warn` · `enforce` | `off` when missing (`init`: `enforce` new, `warn` existing) | coverage-check, CI | Line coverage summed over every Cobertura, LCOV, JaCoCo and Go report the tests wrote. `enforce` also fails when no report exists. |
 | `coverage_min` | `0`–`100` | `80` | coverage-check | The line-coverage floor in percent. |
@@ -225,7 +226,7 @@ BLOCK@@*.cs@@@@LegacyCrypto\.@@Use the platform crypto service
 ## 11. A complete example
 
 ```yaml
-# aidlc.yaml - written by aidlc init 0.6.0. The agent cannot edit this file; change it by PR.
+# aidlc.yaml - written by aidlc init 0.7.0. The agent cannot edit this file; change it by PR.
 project_name: fewa-gateway
 stacks: dotnet node
 agents: claude codex cursor
@@ -238,6 +239,7 @@ gate_mode: observe
 security_mode: enforce
 trace_mode: warn
 ready_gate: on
+work_item_mode: warn
 design_mode: warn
 coverage_mode: warn
 coverage_min: 80

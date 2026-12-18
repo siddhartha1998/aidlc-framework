@@ -98,6 +98,30 @@ eval "$(printf '%s' "$RAW" | awk -v ev="$EVENT" '
       } else files = first(src, "file_path filePath path absolute_path target_file")
       gsub(/\\/, "/", files)
     }
+    # The sign-off of the developer (story/bug Implementation record) belongs to the person, never
+    # to the agent: SIGNL = each filled-in "Developer review" / "Reviewed by" line this edit WRITES
+    # that its old text did not already hold (an edit around an existing sign-off passes).
+    # (No apostrophes in this awk program: it is single-quoted.)
+    signl = ""
+    if (ev == "pre-edit" && raw ~ /Developer review|Reviewed by/) {
+      nt = ""; ot = ""
+      if (tool == "apply_patch" || getv(src, "command") ~ /^\*\*\* Begin Patch/) {
+        n = split(getv(src, "command"), L, "\n")
+        for (i = 1; i <= n; i++) { if (L[i] ~ /^\+/) nt = nt "\n" substr(L[i], 2); else if (L[i] ~ /^-/) ot = ot "\n" substr(L[i], 2) }
+      } else {
+        # every edit of a multi-edit: each "new_string" / "old_string" in turn
+        s = src; while ((p = index(s, "\"new_string\"")) > 0) { nt = nt "\n" getv(s, "new_string"); s = substr(s, p + 12) }
+        s = src; while ((p = index(s, "\"old_string\"")) > 0) { ot = ot "\n" getv(s, "old_string"); s = substr(s, p + 12) }
+        nt = nt "\n" first(src, "content newString new_str file_text")
+        ot = ot "\n" first(src, "oldString old_str")
+      }
+      n = split(nt, L, "\n")
+      for (i = 1; i <= n; i++) {
+        l = L[i]; sub(/\r$/, "", l)
+        if (l ~ /\*\*(Developer review|Reviewed by)\*\*:[ \t]*[^ \t<]/ && index(ot, l) == 0) signl = signl (signl == "" ? "" : "\n") l
+      }
+    }
+    print "SIGNL=" sq(signl)
     # Fast-path signals. RISKY: the command touches something the destructive guard cares about
     # (the same word list as the fast path inside bash-guard.sh); everything else - builds, tests, ls,
     # cat, grep - is answered without starting another process. DESTR: the prompt contains a
@@ -132,7 +156,7 @@ eval "$(printf '%s' "$RAW" | awk -v ev="$EVENT" '
     print "SESSION=" sq(session); print "CWD=" sq(cwd); print "PROMPT=" sq(prompt)
     print "COMMAND=" sq(command); print "TOOL=" sq(tool); print "FILES=" sq(files); print "STOP_ACTIVE=" stop
     print "E_SESSION=" sq(je(session)); print "E_CWD=" sq(je(cwd)); print "E_PROMPT=" sq(je(prompt)); print "E_COMMAND=" sq(je(command))
-    print "NOW=" now; print "KEY=" hash(ev "|" ks "|" files "|" command "|" prompt "|" stop)
+    print "NOW=" now; print "KEY=" hash(ev "|" ks "|" files "|" command "|" prompt "|" stop "|" signl)
   }')"
 
 PROJECT=${CLAUDE_PROJECT_DIR:-${CURSOR_PROJECT_DIR:-${GEMINI_PROJECT_DIR:-}}}
@@ -305,6 +329,19 @@ dispatch() {
       [ -z "$BLOCK" ] && next_prompt
       ;;
     pre-edit)
+      if [ -n "$SIGNL" ]; then
+        # A whole-file write that keeps the person's existing sign-off line as it is, passes.
+        _left=""; _ifs=$IFS; IFS=$NL
+        for _s in $SIGNL; do
+          _held=no
+          for f in $FILES; do abspath "$f"; [ -f "$AP" ] && tr -d '\r' < "$AP" | grep -q -x -F -- "$_s" && _held=yes; done
+          [ $_held = yes ] || _left=yes
+        done; IFS=$_ifs
+        if [ -n "$_left" ]; then
+          DENY="[aidlc] The Developer review and Reviewed by fields are the developer's own sign-off: what THEY checked in the diff. CI fails a pull request without them, so an agent writing them would make that check meaningless. Leave the fields as they are and tell the person they are theirs to fill in (/explain-change walks them through the diff)."
+          aidlc_audit "deny-signoff: $(printf '%s' "$SIGNL" | head -1 | cut -c1-80)"; return 0
+        fi
+      fi
       if [ "$AIDLC_ROLE_MODE" != off ]; then
         aidlc_role "$PROJECT"
         _ifs=$IFS; IFS=$NL

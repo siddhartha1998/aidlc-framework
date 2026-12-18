@@ -21,7 +21,7 @@ goes through the flow. Code that already exists does not get back-filled.
 Clone this framework somewhere every developer can reach, pinned to a release tag:
 
 ```sh
-git clone --depth 1 --branch v0.6.0 --sparse https://github.com/siddhartha1998/aidlc-framework.git ~/.aidlc && git -C ~/.aidlc sparse-checkout set bin engine context stacks/common
+git clone --depth 1 --branch v0.7.0 --sparse https://github.com/siddhartha1998/aidlc-framework.git ~/.aidlc && git -C ~/.aidlc sparse-checkout set bin engine context stacks/common
 ```
 
 ## 2. New project (greenfield)
@@ -146,7 +146,7 @@ Week one, for the tech lead:
 | 2 | `warn` | process gates ask the developer to approve, with the reason | count how often people approve past them, and why |
 | 3+ | `enforce` | process gates refuse | keep the exemption path (§5) for genuine hotfixes |
 
-The CI add-ons roll out the same way, each on its own key: `design_mode`, `coverage_mode` and
+The CI add-ons roll out the same way, each on its own key: `work_item_mode`, `design_mode`, `coverage_mode` and
 `ai_review` start at `warn` in an existing project. Raise each to `enforce` once its warnings
 are rare. For the AI review, first add the team's API key as a secret CI variable
 (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY` or `GEMINI_API_KEY`). `aidlc metrics` turns the audit log
@@ -235,8 +235,8 @@ it. Security and code standards are **not** exempted.
 |---|---|---|---|
 | Required build | Branch policy → Build validation → the AIDLC pipeline, *Required* | Branch protection / ruleset → Require status checks → `aidlc` | Protected branch + *Pipelines must succeed* |
 | ≥1 human reviewer | Minimum number of reviewers: 1, **Reset votes on new pushes** | Require a pull request + 1 approval, **Dismiss stale approvals** | Approval rules: 1, *Remove approvals on new commits* |
-| Linked work item | Check for linked work items: *Required* | PR template + the commit-msg ID (or a required check) | MR template + the commit-msg ID |
-| Guardrail files reviewed by Platform | Automatically included reviewers, path filter `/.aidlc/*;/aidlc.yaml;/.githooks/*;/.claude/*;/.gemini/*;/.codex/*;/.cursor/*;/.github/hooks/*;/azure-pipelines*.yml` | `CODEOWNERS` entries for the same paths + *Require review from Code Owners* | `CODEOWNERS` + *Code owner approval* |
+| Linked work item | Check for linked work items: *Required*, plus the AIDLC work-item check (`work_item_mode`) | the AIDLC work-item check as a required status check | the `aidlc:work-item` job (pipelines must succeed) |
+| Architecture decisions and guardrail files reviewed by architects | Automatically included reviewers, path filter `/.aidlc/*;/aidlc.yaml;/docs/adr/*;*/design.md;*threat-model*.md;/.githooks/*;/.claude/*;/.gemini/*;/.codex/*;/.cursor/*;/.github/hooks/*;/azure-pipelines*.yml` | `CODEOWNERS` (written by `aidlc init` from `architects:`) + *Require review from Code Owners* | `CODEOWNERS` (written by `aidlc init`) + *Code owner approval* |
 | `high_risk_paths` | the same mechanism with the security reviewers | `CODEOWNERS` | `CODEOWNERS` |
 | No force push / deletion | default | ruleset: block force pushes and deletions | protected branch: *Allowed to force push: off* |
 

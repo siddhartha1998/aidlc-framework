@@ -55,6 +55,8 @@ run sh "$FW/tests/run-connect.sh" "$FW"
 
 section "enforcement add-ons + architect role: ready gate, design check, coverage, AI review, metrics"
 run sh "$FW/tests/run-enforce.sh" "$FW"
+section "pull-request checks: work item + commits + developer sign-off, architects in CI, CODEOWNERS"
+run sh "$FW/tests/run-ci-checks.sh" "$FW"
 section "already set up: init re-run keeps the setup, aidlc join for teammates"
 run sh "$FW/tests/run-join.sh" "$FW"
 section "roles: per person, by file kind and workflow; pre-commit role check; aidlc role / join"

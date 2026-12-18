@@ -57,7 +57,8 @@ strictest rules.
 - Breaking changes: `feat({{ID_EXAMPLE}})!: …` plus a `BREAKING CHANGE:` footer.
 - Merge commits and `git revert` messages are accepted as generated.
 
-`.githooks/commit-msg` enforces the format and the ID (when `hook_commit_msg: on`). One
+`.githooks/commit-msg` enforces the format and the ID (when `hook_commit_msg: on`), and CI checks
+every commit of the pull request again (`work_item_mode`), so `--no-verify` does not get past it. One
 logical change per commit; don't bundle a refactor into a feature commit.
 
 ## 4. Pull requests
@@ -80,7 +81,8 @@ logical change per commit; don't bundle a refactor into a feature commit.
 |---|---|
 | At least **one human approval**, and approvals **reset on push** | branch policy |
 | CI (fixed point 4) passes: security, code standard, trace check, dependency scan | required build check |
-| Linked work item | branch policy / PR template |
+| Linked work item: a `<type>/<ID>-<slug>` branch, its story or bug with criteria, and the developer's **Developer review** filled in (the agent never writes it) | the AIDLC work-item check (`work_item_mode`) as a required check |
+| ADRs, designs, threat models and `aidlc.yaml` changed only by architects | the AIDLC role check in CI + CODEOWNERS / required reviewers |
 | Changes to guardrail files (`.aidlc/`, `aidlc.yaml`, `.githooks/`, agent hook configs, CI files, `CODEOWNERS`) need Platform approval | required reviewers / CODEOWNERS |
 | Changes to `high_risk_paths` need a security or code-owner approval, plus the security-reviewer output attached | required reviewers / CODEOWNERS |
 | The author resolves every comment, or explains why not | reviewer judgement |

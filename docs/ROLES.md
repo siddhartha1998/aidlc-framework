@@ -120,21 +120,26 @@ Where the check happens:
     reviewed work.
   - It skips nothing else.
 
-## What roles do not guarantee
+## What roles do not guarantee, and what CI adds
 
 The role is a setting on each person's PC, and a person can skip a git hook with
 `--no-verify`. Roles keep each person's AI agent, and their everyday commits, inside their
-role. **The guarantee is the pull request.** Make the same rules required reviews in the
-repository:
+role. **The guarantee is the pull request**, in two parts:
 
-- **Azure DevOps:** Project settings → Repositories → Policies → branch `main`, under
-  *Automatically included reviewers*:
-  - add the **Architects** group as *required*, with path filter
-    `/docs/adr/*; */threat-model*.md; */design.md; /aidlc.yaml`;
-  - add the **Developers** group as *required*, with your source paths (for example `/src/*`).
-- **GitHub:** a `CODEOWNERS` file (for example `docs/adr/ @org/architects`,
-  `src/ @org/developers`), plus *Require review from Code Owners* in the branch protection rule.
-- **GitLab:** `CODEOWNERS` plus *Code owner approval* on the protected branch.
+1. **CI checks the architect role** (`role-check.sh --ci`, `role_mode`). Every commit in the
+   pull request that changes an ADR, a design, a threat model or `aidlc.yaml` must be authored
+   by an email in `architects:`. The list is read from the target branch, so a pull request
+   cannot add its own author. The other roles are each person's choice, so CI cannot check them.
+2. **Required reviews.** A commit author can be set by anyone, so make architects approve
+   those files as well:
+   - **GitHub / GitLab:** `aidlc init` writes a `CODEOWNERS` file from `architects:` (ADRs,
+     designs, threat models, `aidlc.yaml` and the guardrail files). Turn on *Require review
+     from Code Owners* (GitHub branch protection) or *Code owner approval* (GitLab), or it
+     only suggests reviewers. Add your own lines, for example `src/ @org/developers`.
+   - **Azure DevOps:** Project settings → Repositories → Policies → branch `main`, under
+     *Automatically included reviewers*: add the **Architects** group as *required*, with path
+     filter `/docs/adr/*; */threat-model*.md; */design.md; /aidlc.yaml`, and the
+     **Developers** group with your source paths (for example `/src/*`).
 
 With these rules, a change outside a person's role cannot reach `main` unless someone in that
 role has reviewed it, however it was made.

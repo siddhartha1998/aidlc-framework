@@ -66,6 +66,20 @@ steps:
     displayName: 'AIDLC: secret scan (commits in this PR)'
     condition: eq(variables['Build.Reason'], 'PullRequest')
 
+  - script: |
+      TARGET="${SYSTEM_PULLREQUEST_TARGETBRANCH#refs/heads/}"
+      sh .aidlc/hooks/work-item-check.sh --diff "origin/$TARGET"
+    displayName: 'AIDLC: PR traces to a work item, commits name it, developer signed off (work_item_mode)'
+    condition: eq(variables['Build.Reason'], 'PullRequest')
+    env:
+      SYSTEM_PULLREQUEST_SOURCEBRANCH: $(System.PullRequest.SourceBranch)
+
+  - script: |
+      TARGET="${SYSTEM_PULLREQUEST_TARGETBRANCH#refs/heads/}"
+      sh .aidlc/hooks/role-check.sh --ci "origin/$TARGET"
+    displayName: 'AIDLC: architecture decisions changed only by architects (role_mode in aidlc.yaml)'
+    condition: eq(variables['Build.Reason'], 'PullRequest')
+
   - script: sh .aidlc/hooks/trace-check.sh --branch --tests
     displayName: 'AIDLC: acceptance criteria traced to tests (trace_mode in aidlc.yaml)'
     condition: eq(variables['Build.Reason'], 'PullRequest')

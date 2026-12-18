@@ -661,8 +661,11 @@ cmd_init() {
   H_PRE=off; { [ "$STD_CODE" = on ] || [ "$STD_SEC" = on ]; } && ask_yn H_PRE "Pre-commit hook enforcing the code/security standard for everyone?" "$(pyn hook_pre_commit yes)"
   H_MSG=$STD_GIT
   ask_choice CI "CI provider for the pull-request checks" "${A_CI:-$(pv ci_provider "$(detect_ci "$R")" "$PC")}" azure github gitlab none
-  DESIGN=off; AIREV=off; AIREV_AGENT=claude
+  DESIGN=off; AIREV=off; AIREV_AGENT=claude; WORKITEM=off
   if [ "$CI" != none ]; then
+    note "Work-item check: each PR is on a <type>/<ID>-<slug> branch, its story or bug exists with criteria,"
+    note "every commit names the work item, and the developer signed the review off (not the agent)."
+    ask_choice WORKITEM "Work-item check in CI: off, warn or enforce" "$(pv work_item_mode "$([ "$MODE" = existing ] && echo warn || echo enforce)" "$PC")" off warn enforce
     note "Design check: a PR touching high_risk_paths must add or cite an ADR or threat model."
     ask_choice DESIGN "Design check in CI: off, warn or enforce" "$(pv design_mode "$([ "$MODE" = existing ] && echo warn || echo enforce)" "$PC")" off warn enforce
     note "AI code review: the code-reviewer agent runs headless on each PR; BLOCKER findings fail it."
@@ -796,10 +799,13 @@ security_mode: enforce
 trace_mode: $TRACE
 
 # Enforcement add-ons. ready_gate: code only for a story reviewed READY (on | off).
-# In CI (off | warn | enforce): design_mode - high_risk_paths changes need an ADR or threat model;
+# In CI (off | warn | enforce): work_item_mode - each PR traces to a work item with criteria, its
+# commits name it, and the developer signed the review off; design_mode - high_risk_paths changes
+# need an ADR or threat model;
 # coverage_mode - line coverage >= coverage_min; ai_review - headless AI review, BLOCKER fails.
 ready_gate: $G_READY
 design_mode: $([ "$KIND" = planning ] && echo off || echo "$DESIGN")
+work_item_mode: $([ "$KIND" = planning ] && echo off || echo "$WORKITEM")
 coverage_mode: $([ "$KIND" = planning ] && echo off || echo "$COV_MODE")
 coverage_min: $COV_MIN
 ai_review: $([ "$KIND" = planning ] && echo off || echo "$AIREV")
@@ -958,6 +964,7 @@ p1_min_acs: $P1_MIN" || { [ "$PRIOR" = yes ] && yaml_writeback "$G" "$KIND" "$G_
 
   # ---- CI (fixed point 4) and the PR template: code repositories only
   [ "$KIND" != planning ] && gen_ci "$G" "$CI"
+  gen_codeowners "$G"
 
   # ---- .gitattributes: the vendored engine and git hooks must stay LF on every PC
   if ! grep -q '^\.aidlc/\*\* text eol=lf' "$G/.gitattributes" 2>/dev/null; then
@@ -1029,6 +1036,7 @@ yaml_writeback() {  # yaml_writeback <repo> <kind: full|planning> <part index>
   { changed IDS || [ -n "$A_IDS" ]; } && { yset "$1" id_regex "$IDRE"; yset "$1" id_shape_types "$SHAPE"; }
   if [ "$2" != planning ]; then
     wb "$1" ci_provider CI; wb "$1" design_mode DESIGN "$cif"; wb "$1" ai_review AIREV "$cif"
+    wb "$1" work_item_mode WORKITEM "$cif"
     wb "$1" ai_review_agent AIREV_AGENT "$cif"
     wb "$1" coverage_mode COV_MODE "$fdev$fqa"; wb "$1" coverage_min COV_MIN
   fi
@@ -1109,6 +1117,7 @@ guards_table() {
   printf '| `guard_destructive` | %s |\n| `guard_intent` | %s |\n| `guard_story` | %s |\n| `guard_protected` | on |\n' "$G_DESTRUCTIVE" "$G_INTENT" "$G_STORY"
   printf '| `guard_prompt_context` | %s |\n| `guard_doc` | %s |\n| `guard_security_edit` | %s |\n| `guard_quality` | %s |\n' "$G_PCTX" "$G_DOC" "$G_SEC" "$G_QUAL"
   printf '| `hook_pre_commit` | %s |\n| `hook_commit_msg` | %s |\n| `ci_provider` | %s |\n| `trace_mode` | %s |\n| `gate_mode` | %s |\n' "$H_PRE" "$H_MSG" "$CI" "$TRACE" "$GATE"
+  printf '| `work_item_mode` (CI) | %s |\n' "$WORKITEM"
   printf '| `ready_gate` | %s |\n| `design_mode` (CI) | %s |\n| `coverage_mode` (CI) | %s |\n| `ai_review` (CI) | %s |\n' \
     "$G_READY" "$DESIGN" "$COV_MODE$([ "$COV_MODE" != off ] && echo " (>= $COV_MIN%)")" "$AIREV"
 }
@@ -1390,6 +1399,38 @@ gen_mcp() {  # gen_mcp <repo>
   ok "MCP: each person signs in with their own account the first time a tracker tool runs (aidlc connect shows how)"
 }
 
+gen_codeowners() {  # gen_codeowners <repo> : architects review architecture decisions and the guardrails
+  # Roles on a PC are each person's choice; the pull request is where a role is guaranteed. On
+  # GitHub and GitLab, CODEOWNERS + "require code owner review" makes an architect approve every
+  # change to an ADR, a design, a threat model, aidlc.yaml or a guardrail file.
+  _own=$(yget "$1" architects); [ -n "$_own" ] || _own=$ARCHITECTS
+  _own=$(printf '%s' "$_own" | tr ',' ' ' | awk '{ $1 = $1; print }')
+  case "$TRACKER" in
+    github|gitlab) ;;
+    azure) ok "CODEOWNERS: Azure Repos has none - add path-based required reviewers (architects) in the branch policy (docs/ROLES.md)"; return ;;
+    *) return ;;
+  esac
+  [ -n "$_own" ] || { warn "CODEOWNERS not written: nobody is listed in architects: (aidlc.yaml)"; return; }
+  _c="# CODEOWNERS - written by aidlc init. Architects (aidlc.yaml architects) approve architecture
+# decisions and the guardrails. Turn on \"Require review from Code Owners\" (GitHub branch
+# protection) or \"Code owner approval\" (GitLab protected branch), or this file only suggests.
+# An owner is a git email of an account with write access; replace it with @user or @org/team if
+# you prefer. Add your own lines below (e.g. high_risk_paths -> security reviewers).
+/aidlc.yaml                 $_own
+/docs/adr/                  $_own
+/$PLAN/design-*.md          $_own
+**/design.md                $_own
+**/*threat-model*.md        $_own
+/.aidlc/                    $_own
+/.githooks/                 $_own
+/CODEOWNERS                 $_own"
+  for _p in .claude/ .gemini/ .codex/ .cursor/ .github/hooks/ .github/workflows/ .gitlab-ci.yml azure-pipelines.yml .mcp.json; do
+    _c="$_c
+/$(printf '%-25s' "$_p") $_own"
+  done
+  propose "$1/CODEOWNERS" "$_c"
+}
+
 gen_ci() {  # gen_ci <repo> <provider>
   case "$2" in
     azure)  t=azure-pipelines.yml; dst="$1/azure-pipelines.yml"; pr="$1/.azuredevops/pull_request_template.md" ;;
@@ -1448,7 +1489,7 @@ engine_files() {
   yon "$1" process_ba           && E="$E extract-text.sh"
   yon "$1" process_dev          && E="$E doc-check.sh"
   # CI checks (design, coverage, AI review): each reads its own mode from aidlc.yaml at run time.
-  case "$(yget "$1" ci_provider)" in azure|github|gitlab) E="$E design-check.sh coverage-check.sh ai-review.sh" ;; esac
+  case "$(yget "$1" ci_provider)" in azure|github|gitlab) E="$E design-check.sh coverage-check.sh ai-review.sh work-item-check.sh" ;; esac
   case " $(yget "$1" agents) " in *" codex "*|*" copilot "*) E="$E aidlc-hook.ps1" ;; esac   # Windows shim: only they run hooks via PowerShell
   printf '%s\n' $E | awk '!s[$0]++'
 }
@@ -1623,7 +1664,7 @@ doctor_repo() {
     if [ "$AIDLC_READY_GATE" = on ]; then ok "ready_gate: on - code only for a story reviewed READY"
     else warn "ready_gate: off - code may start on criteria nobody reviewed (ready_gate: on in aidlc.yaml)"; fi
     cif=""; for f in "$D/azure-pipelines.yml" "$D/.github/workflows/aidlc.yml" "$D/.gitlab-ci.yml"; do [ -f "$f" ] && cif=$f; done
-    for chk in design:design_mode:AIDLC_DESIGN_MODE:design-check coverage:coverage_mode:AIDLC_COVERAGE_MODE:coverage-check ai:ai_review:AIDLC_AI_REVIEW:ai-review; do
+    for chk in workitem:work_item_mode:AIDLC_WORK_ITEM_MODE:work-item-check design:design_mode:AIDLC_DESIGN_MODE:design-check coverage:coverage_mode:AIDLC_COVERAGE_MODE:coverage-check ai:ai_review:AIDLC_AI_REVIEW:ai-review; do
       key=$(printf '%s' "$chk" | cut -d: -f2); eval "m=\$$(printf '%s' "$chk" | cut -d: -f3)"; scr=$(printf '%s' "$chk" | cut -d: -f4)
       [ "$m" = off ] && { warn "$key: off"; continue; }
       if [ -n "$cif" ] && ! grep -q "$scr" "$cif"; then warn "$key: $m, but $(rel "$cif"; printf %s "$REL") does not run $scr.sh - add the step from the framework's ci/ template"
@@ -1638,6 +1679,10 @@ doctor_repo() {
     else
       ok "role_mode: $AIDLC_ROLE_MODE; architects: ${AIDLC_ARCHITECTS:-none listed}"
       [ -n "$AIDLC_ARCHITECTS" ] || warn "nobody is listed in architects: - nobody can take the architect role"
+      case "$(yget "$D" tracker)" in github|gitlab)
+        if [ -f "$D/CODEOWNERS" ] || [ -f "$D/.github/CODEOWNERS" ] || [ -f "$D/.gitlab/CODEOWNERS" ] || [ -f "$D/docs/CODEOWNERS" ]; then ok "CODEOWNERS present - turn on code owner review in the branch protection for it to bind"
+        else warn "no CODEOWNERS - architects do not have to approve ADRs, designs or aidlc.yaml in the PR (aidlc init writes one)"; fi ;;
+      esac
       aidlc_role "$D"
       if [ -n "$AIDLC_ROLE_NOTE" ]; then warn "$AIDLC_ROLE_NOTE"; else ok "your role on this PC: $AIDLC_ROLE"; fi
       [ -f "$D/.aidlc/hooks/role-check.sh" ] || warn ".aidlc/hooks/role-check.sh is missing - run aidlc sync"

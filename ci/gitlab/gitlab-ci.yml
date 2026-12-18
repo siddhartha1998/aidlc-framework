@@ -61,6 +61,16 @@ aidlc:secrets:
     - curl -sSL "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" | tar -xz -C /usr/local/bin gitleaks
     - gitleaks detect --source . --redact --log-opts "origin/${CI_MERGE_REQUEST_TARGET_BRANCH_NAME}..HEAD" --exit-code 1
 
+aidlc:work-item:
+  <<: *aidlc_mr
+  script:
+    - sh .aidlc/hooks/work-item-check.sh --diff "origin/${CI_MERGE_REQUEST_TARGET_BRANCH_NAME}"
+
+aidlc:roles:
+  <<: *aidlc_mr
+  script:
+    - sh .aidlc/hooks/role-check.sh --ci "origin/${CI_MERGE_REQUEST_TARGET_BRANCH_NAME}"
+
 aidlc:trace:
   <<: *aidlc_mr
   variables:

@@ -144,7 +144,7 @@ Every guardrail can be turned on or off per project in `aidlc.yaml` (the wizard 
 | `hook_commit_msg` | commit-msg: Conventional Commits + work-item id | git | on |
 | `ci_provider` | CI checks (fixed point 4): `azure` \| `github` \| `gitlab` \| `none` | CI | detected |
 | `ready_gate` | code only for a story whose Readiness is `ready` (a READY review verdict) | pre-edit, pre-shell writes | off when missing |
-| `design_mode` · `coverage_mode` · `ai_review` | the CI add-ons: design check, coverage floor, AI review (`off` \| `warn` \| `enforce`) | CI | off when missing |
+| `work_item_mode` · `design_mode` · `coverage_mode` · `ai_review` | the CI add-ons: work-item check, design check, coverage floor, AI review (`off` \| `warn` \| `enforce`) | CI | off when missing |
 
 The add-ons are **off when their key is missing**, unlike the guardrails above: a guardrail key
 missing from an older `aidlc.yaml` must never switch protection off, and a new gate must never

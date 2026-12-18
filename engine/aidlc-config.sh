@@ -38,6 +38,7 @@ aidlc_defaults() {
   AIDLC_READY_GATE="off"                               # on: code only for a story reviewed READY
   AIDLC_HIGH_RISK=""                                   # high_risk_paths globs
   AIDLC_DESIGN_MODE="off"                              # off | warn | enforce (CI: ADR/threat model)
+  AIDLC_WORK_ITEM_MODE="off"                           # off | warn | enforce (CI: PR tied to a work item, signed off)
   AIDLC_COVERAGE_MODE="off"; AIDLC_COVERAGE_MIN="80"   # CI: line-coverage floor
   AIDLC_AI_REVIEW="off"; AIDLC_AI_REVIEW_AGENT="claude" # CI: headless AI review of the PR diff
   AIDLC_ROLE_MODE="off"; AIDLC_ARCHITECTS=""            # per-person roles (aidlc join): off | warn | enforce
@@ -175,6 +176,7 @@ aidlc_load() {  # aidlc_load <start-dir>
   _c ready_gate;          case "$v" in on|off) AIDLC_READY_GATE="$v" ;; esac
   _c high_risk_paths;     AIDLC_HIGH_RISK="$v"
   _c design_mode;         case "$v" in off|warn|enforce) AIDLC_DESIGN_MODE="$v" ;; esac
+  _c work_item_mode;      case "$v" in off|warn|enforce) AIDLC_WORK_ITEM_MODE="$v" ;; esac
   _c coverage_mode;       case "$v" in off|warn|enforce) AIDLC_COVERAGE_MODE="$v" ;; esac
   _c coverage_min;        case "$v" in [0-9]|[0-9][0-9]|100) AIDLC_COVERAGE_MIN="$v" ;; esac
   _c ai_review;           case "$v" in off|warn|enforce) AIDLC_AI_REVIEW="$v" ;; esac
@@ -423,7 +425,7 @@ aidlc_export() {
     AIDLC_TRACE_TEST_GLOBS AIDLC_BUILD_CMD AIDLC_TEST_CMD AIDLC_E2E_CMD \
     AIDLC_PLANNING_DIR AIDLC_ADR_DIR AIDLC_RELEASE_DIR AIDLC_INCIDENT_DIR AIDLC_MEMORY_FILE \
     AIDLC_ADO_ORG AIDLC_ADO_PROJECT AIDLC_DEFAULT_BRANCH AIDLC_PROJECT_NAME AIDLC_STACKS AIDLC_AGENTS \
-    AIDLC_CI_PROVIDER AIDLC_P1_MIN_ACS AIDLC_READY_GATE AIDLC_HIGH_RISK AIDLC_DESIGN_MODE     AIDLC_COVERAGE_MODE AIDLC_COVERAGE_MIN AIDLC_AI_REVIEW AIDLC_AI_REVIEW_AGENT AIDLC_ROLE_MODE AIDLC_ARCHITECTS AIDLC_MACHINE_LOCKS AIDLC_MIN_GATE AIDLC_MIN_SEC AIDLC_POLICY_FOUND
+    AIDLC_CI_PROVIDER AIDLC_P1_MIN_ACS AIDLC_READY_GATE AIDLC_HIGH_RISK AIDLC_DESIGN_MODE AIDLC_WORK_ITEM_MODE AIDLC_COVERAGE_MODE AIDLC_COVERAGE_MIN AIDLC_AI_REVIEW AIDLC_AI_REVIEW_AGENT AIDLC_ROLE_MODE AIDLC_ARCHITECTS AIDLC_MACHINE_LOCKS AIDLC_MIN_GATE AIDLC_MIN_SEC AIDLC_POLICY_FOUND
   for _g in $AIDLC_GUARDS; do export "AIDLC_G_$_g"; done
 }
 

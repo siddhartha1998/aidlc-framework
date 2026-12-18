@@ -62,6 +62,18 @@ jobs:
           curl -sSL "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" | tar -xz -C "$RUNNER_TEMP" gitleaks
           "$RUNNER_TEMP/gitleaks" detect --source . --redact --log-opts "origin/${{ github.base_ref }}..HEAD" --exit-code 1
 
+      - name: 'AIDLC: PR traces to a work item, commits name it, developer signed off (work_item_mode)'
+        if: github.event_name == 'pull_request'
+        shell: sh
+        env:
+          GITHUB_HEAD_REF: ${{ github.head_ref }}
+        run: sh .aidlc/hooks/work-item-check.sh --diff "origin/${{ github.base_ref }}"
+
+      - name: 'AIDLC: architecture decisions changed only by architects (role_mode in aidlc.yaml)'
+        if: github.event_name == 'pull_request'
+        shell: sh
+        run: sh .aidlc/hooks/role-check.sh --ci "origin/${{ github.base_ref }}"
+
       - name: 'AIDLC: acceptance criteria traced to tests (trace_mode in aidlc.yaml)'
         if: github.event_name == 'pull_request'
         shell: sh

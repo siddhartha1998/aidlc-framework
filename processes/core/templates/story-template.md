@@ -110,6 +110,6 @@ was not there.*
 - **What was NOT verified**: <be specific — "builds clean" is not "works">
 - **Decisions taken**: <anything a reviewer would otherwise have to ask about>
 - **Developer review**: <what YOU checked in the diff, what you deleted, what you changed your
-  mind about. Not the agent's self-review — yours. `/create-pr` will not open a PR until this
+  mind about. Not the agent's self-review — yours. `/create-pr` will not open a PR (and CI will not pass it) until this
   says something, and the agent must never fill it in.>
 - **Reviewed by**: <your name>  <date>
