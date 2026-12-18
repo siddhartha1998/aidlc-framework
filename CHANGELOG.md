@@ -3,6 +3,20 @@
 All notable changes to imark-aidlc. Versions follow [semver](https://semver.org): a project
 bumps its pinned version deliberately with `aidlc sync`.
 
+## 0.7.1 — progress bar for init, join, sync and selftest
+
+- **Progress bar for `init`, `join`, `sync` and `selftest`.** It works like `apt` or `docker pull`:
+  one line stays at the bottom of the log while the steps print above it, and it names the step
+  under way, for example
+  `[ 41%] [##########...............] api/: agent hooks: claude`.
+  - Steps are weighted by how long they take, so the bar moves at an even pace. The self-test is the
+    heaviest step.
+  - On a lightweight install, the bar also shows each component while it downloads.
+  - The bar appears only when the output is a terminal. A pipe, a file, CI or a test gets the plain
+    log, byte for byte as before.
+  - `AIDLC_NO_PROGRESS=1` turns the bar off. `AIDLC_PROGRESS=always` draws it without a terminal
+    (for tests).
+
 ## 0.7.0 — the pull request enforces the process: work item, commits, developer sign-off, architects
 
 Until now "no acceptance criteria, no code" bound only an agent running the hooks, and roles only

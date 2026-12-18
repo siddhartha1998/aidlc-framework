@@ -150,6 +150,25 @@ R="$T/dry"; mkdir -p "$R"; git -C "$R" init -q
 sh "$A" init "$R" --yes --dry-run >/dev/null 2>&1
 [ ! -e "$R/aidlc.yaml" ] && [ ! -e "$R/.aidlc" ] && ok_ || no_ "dry run wrote files"
 
+# ================================================================ 6. progress bar: a terminal only
+# Output that is not a terminal (this test, a pipe, CI) carries no bar; AIDLC_PROGRESS=always
+# draws it anyway, and it must never reach a generated file.
+R="$T/prog"; mkdir -p "$R"; git -C "$R" init -q; echo '{"name":"p"}' > "$R/package.json"
+out=$(sh "$A" init "$R" --yes --no-test --agents claude 2>&1)
+case "$out" in *"%]"*|*"$(printf '\r')"*) no_ "progress: no bar when the output is not a terminal" ;; *) ok_ ;; esac
+rm -rf "$R"; mkdir -p "$R"; git -C "$R" init -q; echo '{"name":"p"}' > "$R/package.json"
+out=$(AIDLC_PROGRESS=always sh "$A" init "$R" --yes --no-test --agents claude,codex 2>&1)
+case "$out" in *"[100%] [#########################] Files written"*) ok_ ;; *) no_ "progress: init ends at 100%" "$(printf '%s' "$out" | tr '\r' '\n' | grep -a '%\]' | tail -2)" ;; esac
+case "$out" in *"agent hooks: codex"*) ok_ ;; *) no_ "progress: init names each step" ;; esac
+case "$(printf '%s' "$out" | tr '\r' '\n' | grep -a -o '^\[ *[0-9]*%\]' | tr -d '[]% ' | awk 'p != "" && $1 < p { print "down" } { p = $1 }')" in
+  "") ok_ ;; *) no_ "progress: the percentage never goes down" ;; esac
+nogrep "progress: the bar never reaches a generated file" '%\] \[' "$R/aidlc.yaml"
+nogrep "progress: the bar never reaches AGENTS.md" '%\] \[' "$R/AGENTS.md"
+out=$(AIDLC_PROGRESS=always sh "$A" sync "$R" 2>&1)
+case "$out" in *"[100%]"*"Engine refreshed"*) ok_ ;; *) no_ "progress: sync ends at 100%" ;; esac
+out=$(AIDLC_PROGRESS=always sh "$A" join "$R" --no-test 2>&1)
+case "$out" in *"[100%]"*"Joined"*) ok_ ;; *) no_ "progress: join ends at 100%" "$(printf '%s' "$out" | tail -3)" ;; esac
+
 rm -rf "$T"
 echo "pass=$pass fail=$fail"
 [ "$fail" -eq 0 ]

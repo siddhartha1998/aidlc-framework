@@ -49,7 +49,7 @@ HOOKS="$FW/engine"
 STACKS_DIR="$FW/stacks"
 ALL_AGENTS="claude gemini codex cursor copilot"
 
-say()  { printf '%s\n' "$*"; }
+say()  { _pclr; printf '%s\n' "$*"; _pdraw; }
 # rel <text> : REL = the text with "<repo>/" removed. Built-ins only (no subshell, no process):
 # it runs for every line init prints, and each process start costs ~20-50 ms on Windows.
 rel()  {
@@ -57,14 +57,49 @@ rel()  {
   _rl=""; while :; do case "$REL" in *"$R/"*) _rl="$_rl${REL%%"$R/"*}"; REL=${REL#*"$R/"} ;; *) break ;; esac; done
   REL="$_rl$REL"
 }
-ok()   { rel "$*"; printf '  [ok]    %s\n' "$REL"; }
-add()  { rel "$*"; printf '  [add]   %s\n' "$REL"; }
-skip() { rel "$*"; printf '  [keep]  %s\n' "$REL"; }
+ok()   { rel "$*"; _pclr; printf '  [ok]    %s\n' "$REL"; _pdraw; }
+add()  { rel "$*"; _pclr; printf '  [add]   %s\n' "$REL"; _pdraw; }
+skip() { rel "$*"; _pclr; printf '  [keep]  %s\n' "$REL"; _pdraw; }
 mkd()  { [ -d "${1%/*}" ] || mkdir -p "${1%/*}"; }   # mkd <file> : its folder exists
-warn() { rel "$*"; printf '  [warn]  %s\n' "$REL"; WARNS=$((WARNS + 1)); }
-bad()  { rel "$*"; printf '  [FAIL]  %s\n' "$REL"; FAILS=$((FAILS + 1)); }
-die()  { printf 'aidlc: %s\n' "$*" >&2; exit 2; }
+warn() { rel "$*"; _pclr; printf '  [warn]  %s\n' "$REL"; _pdraw; WARNS=$((WARNS + 1)); }
+bad()  { rel "$*"; _pclr; printf '  [FAIL]  %s\n' "$REL"; _pdraw; FAILS=$((FAILS + 1)); }
+die()  { _pclr; printf 'aidlc: %s\n' "$*" >&2; exit 2; }
 WARNS=0; FAILS=0; DRY=no; YES=no
+
+# ---------------------------------------------------------------- progress bar (a terminal only)
+# Like apt or docker pull: one line kept at the bottom of the log,
+#   [ 45%] [###########..............] Agent hooks: claude
+# cleared and redrawn around every line printed. Only when the output is a terminal: a pipe, a
+# file, CI or a test gets the plain log, unchanged. Off with AIDLC_NO_PROGRESS=1. Built-ins
+# only (no process per redraw: each costs 20-50 ms on Windows).
+#   prog_begin <owner> <units> : start (ignored while another owner's bar runs)
+#   prog <label> [units]       : the next step starts (1 unit, or more for a slow one) - shows the
+#                                share of units already done
+#   prog_end <owner> [label]   : 100%, and the bar line stays in the log
+PROG=no; PROG_ON=no; PROG_SHOWN=no; PROG_OWNER=""; PROG_N=0; PROG_T=0; PROG_P=0; PROG_B=""; PROG_L=""
+[ -t 1 ] && [ "${TERM:-}" != dumb ] && [ -z "${AIDLC_NO_PROGRESS:-}" ] && [ -z "${CI:-}${TF_BUILD:-}${GITHUB_ACTIONS:-}${GITLAB_CI:-}" ] && PROG=yes
+PTTY=no; [ "${AIDLC_PROGRESS:-}" = always ] && PROG=yes && PTTY=yes   # always: draw without a terminal (tests)
+_pclr()  { [ "$PROG_SHOWN" = yes ] || return 0; { [ $PTTY = yes ] || [ -t 1 ]; } && printf '\r%76s\r' ''; PROG_SHOWN=no; }
+_pdraw() { [ "$PROG_ON" = yes ] && { [ $PTTY = yes ] || [ -t 1 ]; } || return 0; printf '\r[%3s%%] [%s] %s' "$PROG_P" "$PROG_B" "$PROG_L"; PROG_SHOWN=yes; }
+_pset()  {  # _pset <percent> <label>
+  PROG_P=$1; _f=$(($1 / 4)); PROG_B=""; _i=0
+  while [ $_i -lt 25 ]; do if [ $_i -lt $_f ]; then PROG_B="$PROG_B#"; else PROG_B="$PROG_B."; fi; _i=$((_i + 1)); done
+  PROG_L=$2; [ ${#PROG_L} -gt 40 ] && PROG_L="${PROG_L%"${PROG_L#?????????????????????????????????????}"}..."
+  _pclr; _pdraw
+}
+prog_begin() {
+  [ "$PROG" = yes ] && [ "$PROG_ON" = no ] && [ "${2:-0}" -gt 0 ] || return 0
+  PROG_ON=yes; PROG_OWNER=$1; PROG_T=$2; PROG_N=0; _pset 0 "Starting"
+}
+prog() {
+  [ "$PROG_ON" = yes ] || return 0
+  _p=$((PROG_N * 100 / PROG_T)); [ $_p -gt 99 ] && _p=99
+  PROG_N=$((PROG_N + ${2:-1})); _pset $_p "$1"
+}
+prog_end() {
+  [ "$PROG_ON" = yes ] && [ "$PROG_OWNER" = "$1" ] || return 0
+  _pset 100 "${2:-Done}"; { [ $PTTY = yes ] || [ -t 1 ]; } && printf '\n'; PROG_SHOWN=no; PROG_ON=no; PROG_OWNER=""
+}
 
 # ---------------------------------------------------------------- components, fetched on demand
 # A lightweight install (install.sh) is a sparse git clone holding only bin/, engine/, context/
@@ -73,8 +108,9 @@ WARNS=0; FAILS=0; DRY=no; YES=no
 ensure() {  # ensure <component path>
   [ -e "$FW/$1" ] && return 0
   if [ "$(git -C "$FW" config --get core.sparseCheckout 2>/dev/null)" = true ]; then
+    [ "$PROG_ON" = yes ] && _pset "$PROG_P" "Downloading $1"
     git -C "$FW" sparse-checkout add "$1" >/dev/null 2>&1
-    [ -e "$FW/$1" ] && { printf '  [fetch] %s\n' "$1" >&2; return 0; }
+    [ -e "$FW/$1" ] && { _pclr; printf '  [fetch] %s\n' "$1" >&2; _pdraw; return 0; }
     printf 'aidlc: could not fetch %s from the framework repository (offline? run: git -C %s pull)\n' "$1" "$FW" >&2
   fi
   return 1
@@ -180,7 +216,7 @@ step() { STEPN=$((STEPN + 1)); can_ask && printf '\n== Step %s of 7 - %s\n' "$ST
 note() { can_ask && printf '   %s\n' "$*" > "$TTY"; return 0; }
 ask() {  # ask <VAR> <question> <default>
   if can_ask; then
-    printf '  ? %s [%s]: ' "$2" "$3" > "$TTY"; read -r _a < "$TTY" || _a=""
+    _pclr; printf '  ? %s [%s]: ' "$2" "$3" > "$TTY"; read -r _a < "$TTY" || _a=""
     [ -n "$_a" ] || _a="$3"
   else _a="$3"; fi
   eval "$1=\$_a; DEF_$1=\$3"     # DEF_<VAR>: what was offered, so a re-run can tell what changed
@@ -189,7 +225,7 @@ ask_yn() {  # ask_yn <VAR> <question> <yes|no> [one-line why] -> VAR = on | off
   d=$3
   if [ "$d" = yes ]; then eval "DEF_$1=on"; else eval "DEF_$1=off"; fi
   if can_ask; then
-    [ -n "${4:-}" ] && printf '    %s\n' "$4" > "$TTY"
+    _pclr; [ -n "${4:-}" ] && printf '    %s\n' "$4" > "$TTY"
     while :; do
       printf '  ? %s [%s]: ' "$2" "$([ "$d" = yes ] && echo Y/n || echo y/N)" > "$TTY"; read -r _a < "$TTY" || _a=""
       case "${_a:-$d}" in [Yy]*) eval "$1=on"; break ;; [Nn]*) eval "$1=off"; break ;; esac
@@ -707,6 +743,14 @@ cmd_init() {
   if can_ask; then ask_yn GO "Generate these files now?" yes; [ "$GO" = on ] || { say "Nothing written."; rm -rf "$TMPD"; return 0; }; fi
 
   say ""; say "Writing (nothing is committed or pushed):"
+  # Progress units, weighted by the time each step takes: per repository 11 for its files + one
+  # per agent, and 8 for the self-test; one per monorepo part, one for the org policy.
+  pu=11; for a in $AGENTS; do pu=$((pu + 1)); done
+  pr=1; [ "$STRUCTURE/$LAYOUT" = combined/workspace ] && pr=$((NPARTS + 1))
+  pu=$((pu * pr)); [ "$STRUCTURE/$LAYOUT" = combined/monorepo ] && pu=$((pu + NPARTS))
+  [ "$ORG" = on ] && pu=$((pu + 1))
+  [ "$DRY" = no ] && [ "${NOTEST:-no}" = no ] && pu=$((pu + 8 * pr))
+  prog_begin init "$pu"
   case "$STRUCTURE/$LAYOUT" in
     single/*)
       generate_repo "$R" full all "$(pget STACKS 1)" "$(pget FW 1)" "$(pget BUILD 1)" "$(pget TEST 1)" "$([ "$IN_WS" = on ] && echo .. || echo .)" 1 ;;
@@ -725,8 +769,9 @@ cmd_init() {
         grep -q "^$d/\$" "$R/.gitignore" 2>/dev/null || { [ "$DRY" = no ] && printf '%s/\n' "$d" >> "$R/.gitignore"; add ".gitignore: $d/ (a separate repository)"; }
       done ;;
   esac
-  if [ "$ORG" = on ]; then say ""; gen_policy "$R/aidlc-org-policy" "$AGENTS" "$ORG_LOCKS" "" "$ORG_HOME"; fi
+  if [ "$ORG" = on ]; then prog "org-wide policy"; say ""; gen_policy "$R/aidlc-org-policy" "$AGENTS" "$ORG_LOCKS" "" "$ORG_HOME"; fi
   rm -rf "$TMPD"
+  { [ "$DRY" = yes ] || [ "${NOTEST:-no}" = yes ]; } && prog_end init "Files written"
 
   say ""
   say "Next:"
@@ -747,6 +792,7 @@ cmd_init() {
   if [ "$DRY" = no ] && [ "${NOTEST:-no}" = no ]; then
     say ""; say "Running the self-test (skip next time with --no-test):"
     cmd_selftest "$R" || true
+    prog_end init "Set up and self-tested"
   fi
   return 0
 }
@@ -762,6 +808,8 @@ mono_cmd() {  # mono_cmd BUILD|TEST : "(cd backend && x) && (cd frontend && y)"
 #               <build> <test> <planning_root> <part-index or 0>
 generate_repo() {
   G=$1; KIND=$2; SCOPE=$3; G_STACKS=$4; G_FW=$5; G_BUILD=$6; G_TEST=$7; G_PROOT=$8; G_PART=$9
+  PG=""; [ "$G" = "$R" ] || PG="${G##*/}/: "      # the progress label names the part in a workspace
+  prog "${PG}settings (aidlc.yaml)"
   WF_PLUGINS=$(plugins_for "$SCOPE")
   P_STACKS=$(printf '%s' "$G_STACKS${G_FW:+ ($G_FW)}"); P_BUILD=${G_BUILD:-<build command>}; P_TEST=${G_TEST:-<test command>}
   if [ "$KIND" = planning ]; then G_COV=""; elif [ "$G_PART" -gt 0 ]; then G_COV=$(pget COV "$G_PART"); else G_COV=$(mono_cmd COV); fi
@@ -888,8 +936,10 @@ p1_min_acs: $P1_MIN" || { [ "$PRIOR" = yes ] && yaml_writeback "$G" "$KIND" "$G_
   fi
 
   # ---- the engine, vendored
+  prog "${PG}the guardrail engine (.aidlc/)" 3
   vendor_files "$G" "$G_STACKS"
 
+  prog "${PG}agent context (AGENTS.md)"
   # ---- context file: AGENTS.md when any non-Claude agent is selected (they all read it), with
   # a CLAUDE.md that imports it; a Claude-only project gets the rules directly in CLAUDE.md.
   wf_index > "$P_WF_INDEX_FILE"
@@ -925,6 +975,7 @@ p1_min_acs: $P1_MIN" || { [ "$PRIOR" = yes ] && yaml_writeback "$G" "$KIND" "$G_
 
   # ---- one hook configuration + workflow wrappers per agent
   for a in $AGENTS; do
+    prog "${PG}agent hooks: $a"
     case "$a" in
       claude) gen_claude "$G" ;;  gemini) gen_gemini "$G" ;;  codex) gen_codex "$G" ;;
       cursor) gen_cursor "$G" ;;  copilot) gen_copilot "$G" ;;
@@ -934,6 +985,7 @@ p1_min_acs: $P1_MIN" || { [ "$PRIOR" = yes ] && yaml_writeback "$G" "$KIND" "$G_
   case "$CONNECT" in mcp|both) gen_mcp "$G" ;; esac
 
   # ---- planning artefacts: the planning repo, a single repo, or a monorepo root keep their own
+  prog "${PG}templates and planning folders"
   if [ "$G_PROOT" = . ]; then
     for t in $(templates_for); do [ -f "$FW/processes/core/templates/$t.md" ] && { copy_new "$FW/processes/core/templates/$t.md" "$G/$TPLS/$t.md" || true; }; done
     { [ "$PROC_BA" = on ] || [ "$PROC_DEV" = on ] || [ "$PROC_QA" = on ]; } && { write_new "$G/$WORK/.gitkeep" "" >/dev/null || true; }
@@ -945,6 +997,7 @@ p1_min_acs: $P1_MIN" || { [ "$PRIOR" = yes ] && yaml_writeback "$G" "$KIND" "$G_
   { [ "$PROC_DEV" = on ] || [ "$PROC_ARCH" = on ]; } && [ "$KIND" != planning ] && { write_new "$G/docs/adr/.gitkeep" "" >/dev/null || true; }
 
   # ---- standards
+  prog "${PG}git, code and security standards" 2
   { [ "$STD_GIT" = on ] || [ "$STD_CODE" = on ] || [ "$STD_SEC" = on ] || [ "$H_PRE" = on ]; } && ensure standards
   [ "$STD_CODE" = on ] && ensure stacks/common
   build_sections "$G_PART" > "$P_SECTIONS_FILE"
@@ -958,15 +1011,18 @@ p1_min_acs: $P1_MIN" || { [ "$PRIOR" = yes ] && yaml_writeback "$G" "$KIND" "$G_
   fi
 
   # ---- git hooks (only in a git repository)
+  prog "${PG}git hooks"
   if git -C "$G" rev-parse --git-dir >/dev/null 2>&1 && [ "$(git -C "$G" rev-parse --show-toplevel 2>/dev/null)" = "$(cd "$G" && pwd -P 2>/dev/null || pwd)" ] || [ -d "$G/.git" ]; then
     gen_git_hooks "$G" "$KIND"
   fi
 
   # ---- CI (fixed point 4) and the PR template: code repositories only
+  prog "${PG}CI pipeline and CODEOWNERS"
   [ "$KIND" != planning ] && gen_ci "$G" "$CI"
   gen_codeowners "$G"
 
   # ---- .gitattributes: the vendored engine and git hooks must stay LF on every PC
+  prog "${PG}.gitattributes and .gitignore"
   if ! grep -q '^\.aidlc/\*\* text eol=lf' "$G/.gitattributes" 2>/dev/null; then
     [ "$DRY" = no ] && printf '\n# iMark AIDLC: POSIX sh scripts must keep LF line endings on every OS\n.aidlc/** text eol=lf\n.githooks/* text eol=lf\n.aidlc/hooks/*.ps1 text eol=crlf\n.aidlc/*.cmd text eol=crlf\n' >> "$G/.gitattributes"
     add "$G/.gitattributes: LF for .aidlc/ and .githooks/"
@@ -1069,6 +1125,7 @@ part_writeback() {  # part_writeback <repo> <part index> : the part's own change
 # A monorepo part: its own small aidlc.yaml (layered over the root's), nested AGENTS.md, tool configs.
 generate_part_overlay() {  # generate_part_overlay <root> <i>
   d=$(pget DIR "$2"); P="$1/$d"; st=$(pget STACKS "$2")
+  prog "part $d/: settings and standards"
   say ""; say "Part $d/:"
   write_new "$P/aidlc.yaml" "# $d/ - part settings, layered over ../aidlc.yaml (only what differs for this part).
 part_role: $(pget ROLE "$2")
@@ -1867,7 +1924,9 @@ Verify each path against the vendor's current documentation before rollout: vend
 cmd_selftest() {
   R="${1:-}"; [ -n "$R" ] && [ -d "$R" ] || die "usage: aidlc selftest <dir>"
   R=$(cd "$R" && pwd)
-  ST_FAILS=0
+  ST_FAILS=0; sn=1
+  grep -q "^layout:[[:space:]]*workspace" "$R/aidlc.yaml" 2>/dev/null && for p in $(yget "$R" parts); do [ -f "$R/${p%%=*}/aidlc.yaml" ] && sn=$((sn + 1)); done
+  prog_begin selftest $((8 * sn))     # on its own; within init or join their bar counts it
   selftest_repo "$R"
   if grep -q '^layout:[[:space:]]*workspace' "$R/aidlc.yaml" 2>/dev/null; then
     for p in $(sed -n 's/^parts:[[:space:]]*//p' "$R/aidlc.yaml" | head -1 | tr -d '\r'); do
@@ -1876,6 +1935,7 @@ cmd_selftest() {
   fi
   say ""
   if [ "$ST_FAILS" -eq 0 ]; then say "Self-test passed."; else say "Self-test: $ST_FAILS check(s) failed - see above. Run: aidlc doctor $R"; fi
+  prog_end selftest "Self-test done"
   [ "$ST_FAILS" -eq 0 ]
 }
 st_ms() { date +%s%N 2>/dev/null | cut -c1-13; }
@@ -1891,6 +1951,8 @@ st_check() {  # st_check <label> <agent> <event> <payload> <expect: deny|allow>
 selftest_repo() {
   D="$1"
   say ""; say "Self-test - $D"
+  PG=""; [ "$D" = "$R" ] || PG="${D##*/}/: "
+  prog "${PG}self-test: agent guardrails" 6
   if [ ! -f "$D/.aidlc/hooks/aidlc-hook.sh" ]; then say "  [FAIL]  no vendored engine (.aidlc/hooks) - run: aidlc sync $D"; ST_FAILS=$((ST_FAILS + 1)); return; fi
   # shellcheck disable=SC1091
   . "$HOOKS/aidlc-config.sh"; unset AIDLC_PRELOADED_FILE; aidlc_load "$D"
@@ -1924,10 +1986,11 @@ selftest_repo() {
   wait
   for a in $AIDLC_AGENTS; do
     [ -f "$STT/$a" ] || continue
-    cat "$STT/$a"
+    _pclr; cat "$STT/$a"; _pdraw
     n=$(grep -c '\[FAIL\]' "$STT/$a"); ST_FAILS=$((ST_FAILS + n))
   done
   rm -rf "$STT"
+  prog "${PG}self-test: commit checks" 2
   if [ -f "$D/.githooks/commit-msg" ]; then
     case "$AIDLC_ID_REGEX" in '[0-9]'*) id=12345 ;; *'[A-Z0-9]'*) id=PAY-123 ;; *) id=E-03-06 ;; esac
     m=$(mktemp 2>/dev/null || echo "${TMPDIR:-/tmp}/aidlc-msg-$$")
@@ -1948,12 +2011,15 @@ cmd_sync() {
   R=$(cd "$R" && pwd)
   [ -f "$R/aidlc.yaml" ] || die "$R has no aidlc.yaml - run aidlc init first"
   say "aidlc sync ($VERSION) - $R"
+  su=1; grep -q "^layout:[[:space:]]*workspace" "$R/aidlc.yaml" && for p in $(yget "$R" parts); do [ -f "$R/${p%%=*}/aidlc.yaml" ] && su=$((su + 1)); done
+  prog_begin sync "$su"
   sync_one "$R"
   if grep -q '^layout:[[:space:]]*workspace' "$R/aidlc.yaml"; then
     for p in $(sed -n 's/^parts:[[:space:]]*//p' "$R/aidlc.yaml" | head -1 | tr -d '\r'); do
       [ -f "$R/${p%%=*}/aidlc.yaml" ] && sync_one "$R/${p%%=*}"
     done
   fi
+  prog_end sync "Engine refreshed"
   say "Review with git diff .aidlc/ and commit. Agent configs and docs are untouched; re-run init to add new ones."
 }
 # ---------------------------------------------------------------- connect: tracker + repo, per person
@@ -1998,7 +2064,7 @@ install_hint() {  # install_hint <tool>: the install command for this OS
 connect_offer() {  # connect_offer <question> <command...>: run a sign-in when the person agrees
   q=$1; shift
   if [ "${CHECK:-no}" = no ] && [ -n "${TTY:-}" ]; then
-    printf '  %s [Y/n] ' "$q" > "$TTY"; read -r a < "$TTY" || a=n
+    _pclr; printf '  %s [Y/n] ' "$q" > "$TTY"; read -r a < "$TTY" || a=n
     case "$a" in ''|y|Y|yes) "$@" < "$TTY" > "$TTY" 2>&1 && return 0 ;; esac
   fi
   say "          run: $*"; return 1
@@ -2382,7 +2448,10 @@ cmd_join() {
   say "aidlc $VERSION - join $(yget "$D" project_name) on this PC (the project's files are not changed)"
 
   project_repos "$D"
+  ju=6; [ "$JNOTEST" = no ] && for r in $repos; do ju=$((ju + 8)); done     # sign-in 3, self-test 8 per repo
+  prog_begin join "$ju"
 
+  prog "git hooks"
   say ""; say "Git hooks (commit checks run for everyone, whatever editor or agent):"
   for r in $repos; do
     nm=$([ "$r" = "$D" ] && echo "$(basename "$D")" || echo "${r#"$D"/}/")
@@ -2392,9 +2461,11 @@ cmd_join() {
     else git -C "$r" config core.hooksPath .githooks && add "$nm: git hooks on (core.hooksPath .githooks)"; fi
   done
   for m in $missing; do warn "$m/ is not cloned yet - clone its repository into $m/, then run aidlc join again"; done
+  prog "your role"
   join_role "$D" "$JROLE"
   project_repos "$D"
 
+  prog "AI agent configs"
   say ""; say "AI agents this project uses (each finds its config in the repository):"
   for a in $(yget "$D" agents); do
     case "$a" in
@@ -2412,16 +2483,19 @@ cmd_join() {
   done
 
   say ""
+  prog "sign-in to git and the tracker" 3
   if [ "$(yget "$D" tracker)" = none ]; then ok "no tracker in aidlc.yaml - nothing to sign in to beyond git"
   else connect_report "$D"; fi
 
   if [ "$JNOTEST" = no ]; then say ""; say "Self-test (skip with --no-test):"; cmd_selftest "$D" || true; fi
+  prog_end join "Joined"
   say ""; say "Result: $FAILS failing, $WARNS to fix"
   [ "$FAILS" -eq 0 ] && say "Done. Open your AI agent in $D and work as usual - the guardrails run by themselves."
   [ "$FAILS" -eq 0 ]
 }
 
 sync_one() {
+  PG=""; [ "$1" = "$R" ] || PG="${1##*/}/: "; prog "${PG}refreshing the engine (.aidlc/)"
   WF_PLUGINS="core"
   for k in ba qa dev arch pm ops; do
     v=$(sed -n "s/^process_$k:[[:space:]]*//p" "$1/aidlc.yaml" | head -1 | tr -d '\r')
