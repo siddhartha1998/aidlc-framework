@@ -101,7 +101,7 @@ Full contract: [docs/SDLC-PHASES.md](docs/SDLC-PHASES.md).
 
 | # | Phase | Owner | Workflows | Exit gate |
 |---|---|---|---|---|
-| 0 | Onboard | Tech Lead | `aidlc init`, `aidlc doctor`, `requirements-from-code`, `remember` | doctor clean |
+| 0 | Onboard | Tech Lead | `aidlc init`, `aidlc doctor`, `requirements-from-code`, `map-codebase`, `remember` | doctor clean |
 | 1 | Requirements | BA | `import-sources`, `write-brd`, `write-prd`, `review-artifact` | BRD + PRD verdict READY; `trace-check --plan` clean |
 | 2 | Design | Architect | `write-design`, `review-design`, `tech-stack-decision`, `write-adr`, `threat-model` | design READY; ADRs accepted; threat model for high-risk scope (CI design check) |
 | 3 | Backlog & Plan | BA, PM, QA | `refine-backlog`, `write-story`, `test-plan`, `sprint-plan` | Definition of Ready |

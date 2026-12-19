@@ -122,6 +122,44 @@ at commit (code and security standards) and at the PR (trace check, review). Tea
 the process gates in-agent should use a tier-1 agent. If an agent you rely on gains hooks, add
 it (§5).
 
+## 4a. Skills and token economy
+
+**Skills.** `init` writes the framework's skills (`skills/<name>/SKILL.md`, in the
+[Agent Skills](https://agentskills.io) format) where each selected agent finds them:
+
+| Agent | Reads skills from (project) |
+|---|---|
+| Claude Code | `.claude/skills/<name>/SKILL.md` |
+| Codex, Gemini CLI, GitHub Copilot | `.agents/skills/<name>/SKILL.md` (Copilot also reads `.claude/skills/`) |
+| Cursor | not confirmed in Cursor's docs; it reads the same rules from `AGENTS.md` |
+
+An agent loads only each skill's name and description up front, and the body when the task
+calls for it. A skill costs almost nothing until it is used, unlike a line in `AGENTS.md`, which
+is read in every session. The first skill is **`coding-discipline`**: think before coding,
+simplest code that meets the criteria, surgical changes, checkable goals. It follows the four
+principles collected in
+[andrej-karpathy-skills](https://github.com/multica-ai/andrej-karpathy-skills), rewritten around
+this framework's stories, acceptance criteria and AC-tagged tests. `AGENTS.md` carries a
+five-line summary of it, so the rules hold even when the skill is not loaded.
+
+- Skills are the team's to edit. `aidlc sync` adds a new framework skill but never overwrites an
+  existing one.
+- Like the rest of the agent configuration, they are protected from the agent (`.claude/`,
+  `.agents/`). People change them by pull request.
+- Copilot with Claude Code in the same project may list a skill twice (it reads both folders).
+  Both copies are the same.
+
+**Token economy.** Tokens go on three things: the guidance repeated on every prompt, the agent
+rediscovering the codebase in every session, and long answers. The framework cuts each one:
+
+| Where tokens go | What the framework does |
+|---|---|
+| The hook guidance on every prompt (~450 tokens) | `context_mode: compact`: in full once per session, then only its headlines while it is unchanged; paths relative to the project ([CONFIGURATION.md](CONFIGURATION.md)) |
+| Exploring the code each session | `/map-codebase` writes `docs/codemap.md` (where things are). `AGENTS.md` tells the agent to read it and the project memory's *Gotchas* before exploring. `document-change` keeps the map current. |
+| Relearning the same lesson | `/remember` writes it to `docs/memory.md` once |
+| Rules nobody needs right now | skills and workflows load only when used; `AGENTS.md` keeps the short version |
+| Reading and repeating | `AGENTS.md`: search, then read the part needed; do not re-read; answer with the change, not the file |
+
 ## 5. Adding a new agent
 
 Allow about half a day, and no changes to any guardrail:

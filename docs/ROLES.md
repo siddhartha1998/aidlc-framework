@@ -32,7 +32,7 @@ The workflows follow the same rules:
 - **Developer** runs every workflow except the architect's (`write-design`, `review-design`,
   `tech-stack-decision`, `write-adr`, `threat-model`).
 - **BA, QA, PM and Ops** run their own role's workflows. Everyone can run the shared ones
-  (`aidlc`, `review-artifact`, `remember`).
+  (`aidlc`, `review-artifact`, `remember`, `map-codebase`).
 
 **Pipeline files are a special case.** `.github/workflows/`, `azure-pipelines*.yml` and
 `.gitlab-ci.yml` are guardrail files: no AI agent may change them, whatever the role, because the

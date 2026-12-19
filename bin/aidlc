@@ -743,9 +743,9 @@ cmd_init() {
   if can_ask; then ask_yn GO "Generate these files now?" yes; [ "$GO" = on ] || { say "Nothing written."; rm -rf "$TMPD"; return 0; }; fi
 
   say ""; say "Writing (nothing is committed or pushed):"
-  # Progress units, weighted by the time each step takes: per repository 11 for its files + one
+  # Progress units, weighted by the time each step takes: per repository 12 for its files + one
   # per agent, and 8 for the self-test; one per monorepo part, one for the org policy.
-  pu=11; for a in $AGENTS; do pu=$((pu + 1)); done
+  pu=12; for a in $AGENTS; do pu=$((pu + 1)); done
   pr=1; [ "$STRUCTURE/$LAYOUT" = combined/workspace ] && pr=$((NPARTS + 1))
   pu=$((pu * pr)); [ "$STRUCTURE/$LAYOUT" = combined/monorepo ] && pu=$((pu + NPARTS))
   [ "$ORG" = on ] && pu=$((pu + 1))
@@ -894,6 +894,11 @@ adr_dir: docs/adr
 release_dir: docs/releases
 incident_dir: docs/incidents
 memory_file: docs/memory.md
+codemap_file: docs/codemap.md     # where things are in the code (/map-codebase writes it)
+
+# Prompt guidance from the hooks: compact (in full once per session, then its headlines while
+# nothing changed - saves tokens) or full (in full on every prompt).
+context_mode: compact
 
 # Work items: branch <type>/<ID>-<slug>, e.g. $P_BRANCH_EXAMPLE
 id_regex: $IDRE
@@ -983,6 +988,8 @@ p1_min_acs: $P1_MIN" || { [ "$PRIOR" = yes ] && yaml_writeback "$G" "$KIND" "$G_
     esac
   done
   case "$CONNECT" in mcp|both) gen_mcp "$G" ;; esac
+  prog "${PG}agent skills"
+  gen_skills "$G"
 
   # ---- planning artefacts: the planning repo, a single repo, or a monorepo root keep their own
   prog "${PG}templates and planning folders"
@@ -1442,6 +1449,22 @@ mcp_json_file() {  # mcp_json_file <path> <entry> [extra top-level fields]
   elif json_merge "$1" "$frag"; then add "$1: $(mcp_name) MCP server added (everything else kept)"
   else write_new "$1.aidlc-proposed" "$frag" >/dev/null; warn "merge $1.aidlc-proposed into $1 by hand (no python/node found)"; fi
 }
+# Agent skills (the Agent Skills standard: <dir>/<name>/SKILL.md). Each agent reads only the
+# names and descriptions up front and loads a skill's body when the task calls for it, so a skill
+# costs almost nothing until it is used. Claude Code reads .claude/skills/; Codex, Gemini CLI and
+# Copilot read .agents/skills/ (Copilot also .claude/skills/, Cursor reads AGENTS.md). Never
+# overwritten: the team edits them; aidlc sync adds new ones.
+gen_skills() {  # gen_skills <repo>
+  ensure skills >/dev/null 2>&1 || return 0
+  _sd=""
+  case " $AGENTS " in *" claude "*) _sd=".claude/skills" ;; esac
+  for _a in $AGENTS; do case "$_a" in codex|gemini|cursor|copilot) _sd="$_sd .agents/skills"; break ;; esac; done
+  for _k in "$FW"/skills/*/SKILL.md; do
+    [ -f "$_k" ] || continue; _n=${_k%/SKILL.md}; _n=${_n##*/}
+    for _d in $_sd; do copy_new "$_k" "$1/$_d/$_n/SKILL.md" || true; done
+  done
+  return 0
+}
 gen_mcp() {  # gen_mcp <repo>
   [ "$TRACKER" = none ] && return 0
   case " $AGENTS " in *" claude "*|*" copilot "*) mcp_json_file "$1/.mcp.json" "$(mcp_server_json std)" ;; esac   # Claude Code and Copilot (CLI, VS Code) share .mcp.json
@@ -1481,7 +1504,7 @@ gen_codeowners() {  # gen_codeowners <repo> : architects review architecture dec
 /.aidlc/                    $_own
 /.githooks/                 $_own
 /CODEOWNERS                 $_own"
-  for _p in .claude/ .gemini/ .codex/ .cursor/ .github/hooks/ .github/workflows/ .gitlab-ci.yml azure-pipelines.yml .mcp.json; do
+  for _p in .claude/ .agents/ .gemini/ .codex/ .cursor/ .github/hooks/ .github/workflows/ .gitlab-ci.yml azure-pipelines.yml .mcp.json; do
     _c="$_c
 /$(printf '%-25s' "$_p") $_own"
   done
@@ -2506,6 +2529,7 @@ sync_one() {
   done
   rm -rf "$1/.aidlc/hooks" "$1/.aidlc/stacks" "$1/.aidlc/workflows" "$1/.aidlc/agents"
   vendor_files "$1"
+  AGENTS=$(yget "$1" agents); gen_skills "$1"     # skills added since; an existing one is kept
 }
 
 case "${1:-}" in

@@ -43,16 +43,33 @@ The exact commands, paths and thresholds live in `aidlc.yaml`. Read it rather th
    designs, threat models and `aidlc.yaml`. QA: test code and documents. Ops: CI/CD and deployment files and documents. BA, PM: documents
    only. Outside the role, say what should change and who should change it. Do not route around
    it through another file or the shell ([docs/ROLES.md](docs/ROLES.md) in the framework).
-6. **Write only what a criterion needs.** No unrequested abstractions, flags or guards. Every
-   API you call must exist; check it.
-7. **State what you did not verify.** "Builds clean" is not "works". End every piece of work
-   with an honest *Not verified* list.
-8. **Document after review, never before.** When feature code changes, review it against the
+7. **Document after review, never before.** When feature code changes, review it against the
    criteria, fix what the review finds, *then* update the feature document.
 
 <!-- Fill in: this project's invariants the type system cannot express, each with its WHY in
      one line. Example: "Tenant data is reached only through the tenant-scoped DbContext; never
      IgnoreQueryFilters() outside platform-admin paths - it is the isolation boundary." -->
+
+## How to write the code (detail and examples: the `coding-discipline` skill)
+
+- **Think first.** State assumptions; when a request has two readings, ask which. Unclear? Stop and say what.
+- **Simplest code that meets the criteria.** Nothing unrequested: no extra features, abstractions,
+  flags or handling for impossible cases. Every API you call must exist; check it.
+- **Surgical changes.** Touch only what the task needs, in the existing style. No drive-by
+  reformatting or refactoring; mention dead code, remove only what your change left unused.
+- **Checkable goals.** A failing test first (`<ID>:AC-n`, or one reproducing the bug), then the fix.
+- **State what you did not verify.** "Builds clean" is not "works": end with a *Not verified* list.
+
+## Working economically
+
+- **Known before exploring:** read `<memory_file>` (*Gotchas*) and `<codemap_file>` first. No map
+  yet? Offer `/map-codebase` once.
+- **Search, then read only the part you need.** Skip generated, vendored and build folders; do not
+  re-read an unchanged file in the same session.
+- **Answer with the change**, not whole files or long logs.
+- **Keep what took effort to learn:** `/remember` it; update the code map when the structure changes.
+- Hook guidance comes in full once per session, then only its headlines while unchanged; the full
+  text still applies.
 
 ## Where things live
 
@@ -64,6 +81,7 @@ The exact commands, paths and thresholds live in `aidlc.yaml`. Read it rather th
 | Architecture decisions | `<adr_dir>/` (read the relevant ADR before changing that area) |
 | Feature documents | `<feature_doc_path>` |
 | Project memory: decisions, **gotchas**, patterns | `<memory_file>` (check *Gotchas* before changing code) |
+| Code map: modules, entry points, where to add what | `<codemap_file>` (read it before exploring the code) |
 | Git, code and security standards | `docs/standards/GIT-STANDARD.md`, `CODE-STANDARD.md`, `SECURITY-STANDARD.md` |
 | Templates | `<templates_dir>/` |
 | The lifecycle: phases, roles, Definition of Ready and Done | `.aidlc/workflows/aidlc.md` and the imark-aidlc docs |

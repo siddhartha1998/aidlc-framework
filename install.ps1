@@ -7,7 +7,7 @@
 # when a project chooses it. Needs Git for Windows (it provides git and the sh the engine runs on).
 # Then it makes `aidlc` a command in cmd, PowerShell and Git Bash (`aidlc path`).
 #
-# Settings: $env:AIDLC_REPO, $env:AIDLC_REF (default v0.7.1), $env:AIDLC_HOME (default ~\.aidlc), $env:AIDLC_NO_PATH=1 (do not touch PATH)
+# Settings: $env:AIDLC_REPO, $env:AIDLC_REF (default v0.8.0), $env:AIDLC_HOME (default ~\.aidlc), $env:AIDLC_NO_PATH=1 (do not touch PATH)
 #
 # Runs inside a script block and ends with `return`, never `exit`: under `irm | iex` an exit would
 # close the person's PowerShell window. git writes progress notes to stderr, which Windows
@@ -16,7 +16,7 @@
 & {
   $ErrorActionPreference = 'Continue'
   $repo = if ($env:AIDLC_REPO) { $env:AIDLC_REPO } else { 'https://github.com/siddhartha1998/aidlc-framework.git' }
-  $ref  = if ($env:AIDLC_REF)  { $env:AIDLC_REF }  else { 'v0.7.1' }
+  $ref  = if ($env:AIDLC_REF)  { $env:AIDLC_REF }  else { 'v0.8.0' }
   $dir  = Join-Path $HOME '.aidlc'
   if ($env:AIDLC_HOME) { $dir = $env:AIDLC_HOME; Write-Host "Using AIDLC_HOME=$dir" }
 

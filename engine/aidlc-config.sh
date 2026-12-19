@@ -29,7 +29,8 @@ aidlc_defaults() {
   AIDLC_TRACE_TEST_GLOBS="test/* tests/* */test/* */tests/* *Tests/* *Test/* *.spec.ts *.test.ts *.spec.js *.test.js *Tests.cs *Test.java *_test.py test_*.py *_test.go e2e/*"
   AIDLC_BUILD_CMD=""; AIDLC_TEST_CMD=""; AIDLC_E2E_CMD=""
   AIDLC_PLANNING_DIR="docs/planning"; AIDLC_ADR_DIR="docs/adr"; AIDLC_RELEASE_DIR="docs/releases"
-  AIDLC_INCIDENT_DIR="docs/incidents"; AIDLC_MEMORY_FILE="docs/memory.md"
+  AIDLC_INCIDENT_DIR="docs/incidents"; AIDLC_MEMORY_FILE="docs/memory.md"; AIDLC_CODEMAP_FILE="docs/codemap.md"
+  AIDLC_CONTEXT_MODE="compact"                         # prompt guidance: compact (full once, then headlines) | full
   AIDLC_ADO_ORG=""; AIDLC_ADO_PROJECT=""; AIDLC_DEFAULT_BRANCH=""
   AIDLC_PROJECT_NAME=""; AIDLC_STACKS=""; AIDLC_AGENTS=""; AIDLC_CI_PROVIDER=""
   AIDLC_P1_MIN_ACS="3"
@@ -167,6 +168,8 @@ aidlc_load() {  # aidlc_load <start-dir>
   _c release_dir;         [ -n "$v" ] && AIDLC_RELEASE_DIR="$v"
   _c incident_dir;        [ -n "$v" ] && AIDLC_INCIDENT_DIR="$v"
   _c memory_file;         [ -n "$v" ] && AIDLC_MEMORY_FILE="$v"
+  _c codemap_file;        [ -n "$v" ] && AIDLC_CODEMAP_FILE="$v"
+  _c context_mode;        case "$v" in compact|full) AIDLC_CONTEXT_MODE="$v" ;; esac
   _c ado_org;  AIDLC_ADO_ORG="$v";  _c ado_project; AIDLC_ADO_PROJECT="$v"
   _c default_branch; AIDLC_DEFAULT_BRANCH="$v"
   _c project_name; AIDLC_PROJECT_NAME="$v";  _c stacks; AIDLC_STACKS="$v"
@@ -423,7 +426,7 @@ aidlc_export() {
     AIDLC_FEATURE_SRC AIDLC_FEATURE_DOC AIDLC_MAX_TRACKED_DELETE AIDLC_PROTECTED_EXTRA AIDLC_GATE_MODE \
     AIDLC_SECURITY_MODE AIDLC_ID_REGEX AIDLC_ID_SHAPE AIDLC_PLANNING_ROOT AIDLC_TRACE_MODE \
     AIDLC_TRACE_TEST_GLOBS AIDLC_BUILD_CMD AIDLC_TEST_CMD AIDLC_E2E_CMD \
-    AIDLC_PLANNING_DIR AIDLC_ADR_DIR AIDLC_RELEASE_DIR AIDLC_INCIDENT_DIR AIDLC_MEMORY_FILE \
+    AIDLC_PLANNING_DIR AIDLC_ADR_DIR AIDLC_RELEASE_DIR AIDLC_INCIDENT_DIR AIDLC_MEMORY_FILE AIDLC_CODEMAP_FILE AIDLC_CONTEXT_MODE \
     AIDLC_ADO_ORG AIDLC_ADO_PROJECT AIDLC_DEFAULT_BRANCH AIDLC_PROJECT_NAME AIDLC_STACKS AIDLC_AGENTS \
     AIDLC_CI_PROVIDER AIDLC_P1_MIN_ACS AIDLC_READY_GATE AIDLC_HIGH_RISK AIDLC_DESIGN_MODE AIDLC_WORK_ITEM_MODE AIDLC_COVERAGE_MODE AIDLC_COVERAGE_MIN AIDLC_AI_REVIEW AIDLC_AI_REVIEW_AGENT AIDLC_ROLE_MODE AIDLC_ARCHITECTS AIDLC_MACHINE_LOCKS AIDLC_MIN_GATE AIDLC_MIN_SEC AIDLC_POLICY_FOUND
   for _g in $AIDLC_GUARDS; do export "AIDLC_G_$_g"; done

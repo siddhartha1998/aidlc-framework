@@ -65,6 +65,11 @@ if it does not exist. Add a change-log entry at the top:
 Also update the **Business rules** table if a rule changed. That table is what the next developer
 reads first, and it is the part that rots.
 
+If the change added, moved or removed a module, an entry point or a "where to add" pattern,
+update the matching rows of `<codemap_file>` (`codemap_file` in `aidlc.yaml`, default
+`docs/codemap.md`) and its *Last refreshed* date. Change only those rows; if the file does not
+exist, say that `/map-codebase` would create it rather than writing one here.
+
 ## Step 6 — Confirm
 
 Re-run `sh .aidlc/hooks/doc-check.sh`; it should report everything documented. Summarise: what you

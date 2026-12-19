@@ -233,7 +233,7 @@ NL='
 # project's source extensions, and the config-like files a secret can hide in.
 is_protected() {
   case "$1" in
-    */.git/*|*/.claude/*|*/.githooks/*|*/.aaid-story|*/azure-pipelines*.yml|*/CODEOWNERS|*/.gitattributes|*/.aidlc/*|*/aidlc.yaml|*/.gemini/settings.json|*/.codex/*|*/.cursor/hooks.json|*/.mcp.json|*/.cursor/mcp.json|*/.vscode/mcp.json|*/.github/mcp.json|*/.github/hooks/*|*/.github/workflows/*|*/.gitlab-ci.yml|*/imark-aidlc/policy.yaml) return 0 ;;
+    */.git/*|*/.claude/*|*/.agents/*|*/.githooks/*|*/.aaid-story|*/azure-pipelines*.yml|*/CODEOWNERS|*/.gitattributes|*/.aidlc/*|*/aidlc.yaml|*/.gemini/settings.json|*/.codex/*|*/.cursor/hooks.json|*/.mcp.json|*/.cursor/mcp.json|*/.vscode/mcp.json|*/.github/mcp.json|*/.github/hooks/*|*/.github/workflows/*|*/.gitlab-ci.yml|*/imark-aidlc/policy.yaml) return 0 ;;
   esac
   aidlc_is_protected_extra "$1"
 }
@@ -317,6 +317,32 @@ next_prompt() {  # a workflow ran: the commands its front matter lists under nex
   return 0
 }
 
+# ---- token economy: the prompt guidance in full once, then only its headlines while unchanged
+# Every prompt otherwise re-sends the same ~450 tokens. Paths inside the project become relative
+# (the agent works from the project root). The same guidance again in this session is cut to its
+# headline lines and next-step list; the full text returns when it changes, on every 8th repeat
+# (a long chat may have been summarised since), and in a new session. The hard gates (pre-edit,
+# stop, CI) do not depend on the agent remembering any of it. context_mode: full turns this off.
+compact_prompt() {
+  [ -n "$CTX" ] || return 0
+  _r=""; _s=$CTX
+  while :; do case "$_s" in *"$PROJECT/"*) _r="$_r${_s%%"$PROJECT/"*}"; _s=${_s#*"$PROJECT/"} ;; *) break ;; esac; done
+  CTX="$_r$_s"
+  [ "${AIDLC_CONTEXT_MODE:-compact}" = compact ] && [ -n "$GITDIR" ] || return 0
+  _f="$GITDIR/aidlc-cache/seen-$SID"; PREV=""; PN=0
+  [ -f "$_f" ] && . "$_f"
+  if [ "$PREV" = "$CTX" ] && [ "${PN:-0}" -lt 8 ]; then
+    PN=$((PN + 1)); _c=""; _ifs=$IFS; IFS=$NL
+    for _l in $CTX; do case "$_l" in '['*|'  /'*|'Hand over'*) _c="$_c$_l$NL" ;; esac; done; IFS=$_ifs
+    CTX="${_c}[aidlc] Unchanged since earlier in this session: the full guidance given then still applies."
+  else
+    PN=0; PREV=$CTX
+  fi
+  mkdir -p "$GITDIR/aidlc-cache" 2>/dev/null
+  sqesc PREV; printf "PREV='%s'\nPN=%s\n" "$SQ" "$PN" > "$_f"
+  return 0
+}
+
 dispatch() {
   set -f   # file paths are data, never globs
   case "$EVENT" in
@@ -327,6 +353,7 @@ dispatch() {
       [ -z "$BLOCK" ] && [ "$AIDLC_ROLE_MODE" != off ] && role_prompt
       [ -z "$BLOCK" ] && aidlc_guard_on guard_prompt_context && prompt_context
       [ -z "$BLOCK" ] && next_prompt
+      [ -z "$BLOCK" ] && compact_prompt
       ;;
     pre-edit)
       if [ -n "$SIGNL" ]; then

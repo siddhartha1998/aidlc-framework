@@ -170,7 +170,7 @@ check_delete_targets() {  # check_delete_targets <what> <targets...>
 # ---------------------------------------------------------------- protected paths
 is_protected() {
   case "$(norm "$1")" in
-    */.git/*|.git/*|*/.claude/*|.claude/*|.claude|*/.claude|*/.githooks*|.githooks*|*.aaid-story|*azure-pipelines*.yml|*codeowners|*.gitattributes|*/.aidlc/*|.aidlc/*|*aidlc.yaml|*/.gemini/settings.json|.gemini/settings.json|*/.codex/*|.codex/*|*/.cursor/hooks.json|.cursor/hooks.json|*.mcp.json|*/.cursor/mcp.json|.cursor/mcp.json|*/.vscode/mcp.json|.vscode/mcp.json|*/.github/hooks/*|.github/hooks/*|*/.github/workflows/*|.github/workflows/*|*.gitlab-ci.yml|*/imark-aidlc/policy.yaml) return 0 ;;
+    */.git/*|.git/*|*/.claude/*|.claude/*|*/.agents/*|.agents/*|.claude|*/.claude|*/.githooks*|.githooks*|*.aaid-story|*azure-pipelines*.yml|*codeowners|*.gitattributes|*/.aidlc/*|.aidlc/*|*aidlc.yaml|*/.gemini/settings.json|.gemini/settings.json|*/.codex/*|.codex/*|*/.cursor/hooks.json|.cursor/hooks.json|*.mcp.json|*/.cursor/mcp.json|.cursor/mcp.json|*/.vscode/mcp.json|.vscode/mcp.json|*/.github/hooks/*|.github/hooks/*|*/.github/workflows/*|.github/workflows/*|*.gitlab-ci.yml|*/imark-aidlc/policy.yaml) return 0 ;;
   esac
   aidlc_is_protected_extra "$(printf '%s' "$1" | tr '\\' '/')" && return 0
   return 1

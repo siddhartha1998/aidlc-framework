@@ -3,6 +3,41 @@
 All notable changes to imark-aidlc. Versions follow [semver](https://semver.org): a project
 bumps its pinned version deliberately with `aidlc sync`.
 
+## 0.8.0 — fewer tokens, better code: compact guidance, code map, coding-discipline skill
+
+**Fewer tokens, better code.**
+
+- **Compact prompt guidance** (`context_mode`, new key, default `compact`). The guidance the prompt
+  hook adds (issue gate, role, next steps) used to be re-sent in full, about 450 tokens, on every
+  prompt.
+  - It now goes in full once per session. While it is unchanged, later prompts carry only its
+    headline lines and next-step list, about a third of the size.
+  - It goes in full again when it changes, on every 8th repeat (a long chat may have been
+    summarised) and in a new session.
+  - Paths inside the project are relative.
+  - `context_mode: full` restores the old behaviour.
+  - The hard gates (pre-edit, stop, pre-commit, CI) do not depend on the agent remembering it.
+- **Code map.** The new `map-codebase` workflow writes `docs/codemap.md` (`codemap_file`): a short
+  guide to the modules, entry points and "where to add" patterns.
+  - `AGENTS.md` tells every agent to read the map and the memory's *Gotchas* before exploring the
+    code.
+  - `document-change` updates the map's rows when the structure changes.
+- **Working economically.** A new section in `AGENTS.md`: search, then read only the part you
+  need; do not re-read; answer with the change, not the file; `/remember` what took effort.
+- **Agent skills.** `init` writes the new `coding-discipline` skill to `.claude/skills/`
+  (Claude Code) and `.agents/skills/` (Codex, Gemini CLI, Copilot). It covers four habits: think
+  before coding, simplest code that meets the criteria, surgical changes, and checkable goals
+  (a failing AC-tagged test first).
+  - It follows the principles collected in
+    [andrej-karpathy-skills](https://github.com/multica-ai/andrej-karpathy-skills), rewritten for
+    this framework.
+  - `AGENTS.md` carries the short version, so the rules hold even when the skill is not loaded.
+  - It replaces the two older rules it overlapped (whose numbering had a duplicate 6).
+- **Skills are protected and kept.** `.agents/` joins the guardrail paths: the agent cannot
+  rewrite its own skills, and CODEOWNERS covers them. `aidlc sync` adds a skill that is missing and
+  never overwrites one the team has edited.
+- **Tests:** a new `tests/run-economy.sh` (32 checks).
+
 ## 0.7.1 — progress bar for init, join, sync and selftest
 
 - **Progress bar for `init`, `join`, `sync` and `selftest`.** It works like `apt` or `docker pull`:

@@ -238,7 +238,7 @@ copies them to `.aidlc/workflows/` and generates per-agent wrappers that say onl
 
 | Plugin | Workflows |
 |---|---|
-| `aidlc-core` | `aidlc` (what do I run next), `remember`, `review-artifact` |
+| `aidlc-core` | `aidlc` (what do I run next), `remember`, `map-codebase`, `review-artifact` |
 | `aidlc-ba` | `import-sources`, `write-brd`, `write-prd`, `write-story`, `refine-backlog`, `requirements-from-code` |
 | `aidlc-dev` | `start-work`, `implement`, `review-code`, `debug`, `explain-change`, `document-change`, `story-complete`, `create-pr`, `fix-build` |
 | `aidlc-arch` | `write-design`, `review-design`, `tech-stack-decision`, `write-adr`, `threat-model` (+ the `architecture-reviewer` agent) |

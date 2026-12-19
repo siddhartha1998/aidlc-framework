@@ -21,7 +21,7 @@ goes through the flow. Code that already exists does not get back-filled.
 Clone this framework somewhere every developer can reach, pinned to a release tag:
 
 ```sh
-git clone --depth 1 --branch v0.7.1 --sparse https://github.com/siddhartha1998/aidlc-framework.git ~/.aidlc && git -C ~/.aidlc sparse-checkout set bin engine context stacks/common
+git clone --depth 1 --branch v0.8.0 --sparse https://github.com/siddhartha1998/aidlc-framework.git ~/.aidlc && git -C ~/.aidlc sparse-checkout set bin engine context stacks/common
 ```
 
 ## 2. New project (greenfield)
@@ -135,6 +135,7 @@ Week one, for the tech lead:
 2. Run `write-adr` for the three to five decisions everyone already relies on (tenancy, auth,
    data access, …), with status *Accepted, recorded retrospectively*.
 3. Seed `docs/memory.md` with the traps the team already knows, using the `remember` workflow.
+   Run `map-codebase` once, so agents read `docs/codemap.md` instead of exploring the code in every session.
 4. Run `doctor` and fix every `FAIL`. Treat `secrets in tracked config` as an incident: rotate
    first, then move the secret.
 
