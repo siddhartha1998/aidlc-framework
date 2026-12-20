@@ -10,7 +10,7 @@ case where nobody has thought the problem through yet and the output looks finis
 
 Workflow names below are agent-neutral. Run them as follows:
 - `/start-work` in Claude Code and Cursor
-- `/aidlc:start-work` in Gemini CLI
+- `/start-work` in Antigravity CLI (`/aidlc:start-work` in legacy Gemini CLI)
 - the `start-work` prompt in Copilot
 - in Codex or any other agent, say "run the start-work workflow"
 
@@ -24,7 +24,8 @@ sh <path-to>/imark-aidlc/bin/aidlc doctor .  # 0 failing = you are set up
 ```
 
 The agent hooks need no setup; they load from the agent's config in the repository. Codex users
-trust the project and review the hooks once (`/hooks`), and Gemini users approve the project
+trust the project and review the hooks once (`/hooks`), Antigravity users trust the folder if `agy`
+asks, and Gemini users approve the project
 hooks when asked. On Windows you need Git for Windows; `doctor` tells you if `sh` cannot be found.
 
 ## 2. The work-item type decides the rules

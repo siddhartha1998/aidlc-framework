@@ -8,7 +8,7 @@ does not merge without one.
 
 Workflow names below are agent-neutral. Run them as follows:
 - `/write-design` in Claude Code and Cursor
-- `/aidlc:write-design` in Gemini CLI
+- `/write-design` in Antigravity CLI (`/aidlc:write-design` in legacy Gemini CLI)
 - the `write-design` prompt in Copilot
 - in Codex or any other agent, say "run the write-design workflow"
 

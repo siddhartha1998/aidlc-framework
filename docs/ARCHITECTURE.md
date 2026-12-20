@@ -20,7 +20,8 @@ This page is the design contract for v0.3. Every script, generator and doc follo
 | Agent | Enforcement | Hook config generated | Context file | Workflows exposed as |
 |---|---|---|---|---|
 | **Claude Code** | native hooks, all 5 events | `.claude/settings.json` (or the `aidlc-guardrails` plugin) | `CLAUDE.md` → imports `AGENTS.md` | plugin commands, or `.claude/commands/*.md` |
-| **Gemini CLI** | native hooks, all 5 events | `.gemini/settings.json` | `AGENTS.md` via `context.fileName` | `.gemini/commands/aidlc/*.toml` |
+| **Antigravity CLI** | native hooks (prompt via PreInvocation, once per prompt) | `.agents/hooks.json` | `AGENTS.md` | skills `.agents/skills/<name>/` |
+| **Gemini CLI** (legacy) | native hooks, all 5 events | `.gemini/settings.json` | `AGENTS.md` via `context.fileName` | `.gemini/commands/aidlc/*.toml` |
 | **OpenAI Codex** | native hooks, all 5 events (edits arrive as `apply_patch`) | `.codex/hooks.json` (project must be trusted) | `AGENTS.md` | `AGENTS.md` workflow index |
 | **Cursor** | native hooks; prompt hook can block but not add context | `.cursor/hooks.json` | `AGENTS.md` | `.cursor/commands/*.md` |
 | **GitHub Copilot** (CLI, cloud agent) | pre-tool, post-tool, stop; prompt hook cannot block | `.github/hooks/aidlc.json` (must be on the default branch for the cloud agent) | `AGENTS.md` | `.github/prompts/*.prompt.md` |
@@ -79,32 +80,36 @@ and the scripts answer in one of four shapes:
 
 ### Events and per-agent mapping
 
-| Event | Claude | Gemini | Codex | Cursor | Copilot |
-|---|---|---|---|---|---|
-| `prompt` | UserPromptSubmit | BeforeAgent | UserPromptSubmit | beforeSubmitPrompt | — (cannot block) |
-| `pre-edit` | PreToolUse `Edit\|Write\|MultiEdit\|NotebookEdit` | BeforeTool `write_file\|replace` | PreToolUse `^apply_patch$` | preToolUse `Write` | preToolUse `edit\|create` |
-| `pre-shell` | PreToolUse `Bash\|PowerShell` | BeforeTool `run_shell_command` | PreToolUse `^Bash$` | beforeShellExecution | preToolUse `bash\|powershell` |
-| `post-edit` | PostToolUse (edit tools) | AfterTool `write_file\|replace` | PostToolUse `^apply_patch$` | afterFileEdit | postToolUse `edit\|create` |
-| `stop` | Stop | AfterAgent | Stop | stop | agentStop |
+| Event | Claude | Antigravity | Gemini (legacy) | Codex | Cursor | Copilot |
+|---|---|---|---|---|---|---|
+| `prompt` | UserPromptSubmit | PreInvocation (first model call of a new prompt) | BeforeAgent | UserPromptSubmit | beforeSubmitPrompt | — (cannot block) |
+| `pre-edit` | PreToolUse `Edit\|Write\|MultiEdit\|NotebookEdit` | PreToolUse `^(write_file\|edit_file)$` | BeforeTool `write_file\|replace` | PreToolUse `^apply_patch$` | preToolUse `Write` | preToolUse `edit\|create` |
+| `pre-shell` | PreToolUse `Bash\|PowerShell` | PreToolUse `^run_command$` | BeforeTool `run_shell_command` | PreToolUse `^Bash$` | beforeShellExecution | preToolUse `bash\|powershell` |
+| `post-edit` | PostToolUse (edit tools) | PostToolUse `^(write_file\|edit_file)$` | AfterTool `write_file\|replace` | PostToolUse `^apply_patch$` | afterFileEdit | postToolUse `edit\|create` |
+| `stop` | Stop | Stop | AfterAgent | Stop | stop | agentStop |
 
 Payload normalisation (the dispatcher):
-- **file path** — first of `file_path`, `filePath`, `path`, `absolute_path`, `target_file`;
+- **file path** — first of `file_path`, `filePath`, `path`, `absolute_path`, `target_file`, `Path`
+  (Antigravity: inside `toolCall.args`);
   Codex `apply_patch` → every `*** Add|Update|Delete File: <path>` and `*** Move to: <path>`
   line in the patch; each file is checked separately and the first deny wins.
-- **command** — `command`; Copilot `toolArgs` arrives as a JSON *string* and is unescaped first.
-- **session** — `session_id`, `sessionId` or `conversation_id`.
-- **stop re-entry** — `stop_hook_active: true`, or Cursor `loop_count > 0`.
+- **command** — `command` (Antigravity: `CommandLine`); Copilot `toolArgs` arrives as a JSON *string*
+  and is unescaped first.
+- **session** — `session_id`, `sessionId`, `conversation_id` or `conversationId`; the prompt is
+  `prompt`, or Antigravity's `lastUserInput`.
+- **stop re-entry** — `stop_hook_active: true`, Antigravity `continuationActive: true`, or Cursor
+  `loop_count > 0`.
 
 Decision translation:
 
-| Canonical | Claude / Codex | Gemini | Cursor | Copilot |
-|---|---|---|---|---|
-| deny | as is | `{"decision":"deny","reason"}` | `{"permission":"deny","user_message","agent_message"}` | `{"permissionDecision":"deny","permissionDecisionReason"}` |
-| ask | as is (Codex: **deny**, it has no ask) | **deny** with "a person must run/approve this" | `permission: ask` | `permissionDecision: ask` (cloud agent treats it as deny) |
-| prompt block | `decision: block` | `decision: deny` | `{"continue":false,"user_message"}` | n/a |
-| prompt context | `additionalContext` | `hookSpecificOutput.additionalContext` | dropped (unsupported) | n/a |
-| stop block | `decision: block` | `{"decision":"deny","reason"}` | `{"followup_message"}` | `decision: block` |
-| post-edit feedback | `decision: block` / context | `{"decision":"deny","reason"}` (replaces tool result) | none (stop gate re-checks) | `additionalContext` |
+| Canonical | Claude / Codex | Antigravity | Gemini (legacy) | Cursor | Copilot |
+|---|---|---|---|---|---|
+| deny | as is | `{"decision":"deny","reason"}` | `{"decision":"deny","reason"}` | `{"permission":"deny","user_message","agent_message"}` | `{"permissionDecision":"deny","permissionDecisionReason"}` |
+| ask | as is (Codex: **deny**, it has no ask) | `{"decision":"ask","reason"}` | **deny** with "a person must run/approve this" | `permission: ask` | `permissionDecision: ask` (cloud agent treats it as deny) |
+| prompt block | `decision: block` | `injectSteps` `errorMessage` + `terminationBehavior: terminate` | `decision: deny` | `{"continue":false,"user_message"}` | n/a |
+| prompt context | `additionalContext` | `injectSteps` `systemMessage` | `hookSpecificOutput.additionalContext` | dropped (unsupported) | n/a |
+| stop block | `decision: block` | `{"decision":"continue","reason"}` | `{"decision":"deny","reason"}` | `{"followup_message"}` | `decision: block` |
+| post-edit feedback | `decision: block` / context | `overwriteResult` (finding appended to the tool result) | `{"decision":"deny","reason"}` (replaces tool result) | none (stop gate re-checks) | `additionalContext` |
 
 `ask` becomes `deny` wherever the agent cannot ask: an approval the agent can grant itself is no
 approval. The deny text tells the person to run the command themselves.

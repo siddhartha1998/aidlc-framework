@@ -139,6 +139,13 @@ echo 'requests.get(u, verify=False)  # aidlc-allow: test double' > "$R3/n.py"
 expect "aidlc-allow honoured"  0 ""                                    sh -c "cd '$R3' && sh '$H/security-check.sh' --files n.py"
 out=$(printf '{"tool_input":{"file_path":"%s"}}' "$R/svc/net.py" | sh "$H/security-check.sh" 2>&1)
 case "$out" in *'"decision":"block"'*TLS*) ok ;; *) bad "stack rule (hook mode)" "$(printf '%s' "$out" | cut -c1-200)" ;; esac
+# Any-file rules ("*") match a file in a sub-folder whatever folder the check runs from. (They
+# used to expand "*" to the current folder's file names and miss nearly every file.)
+mkdir -p "$R/deep/er"; echo 'key = "AKIAIOSFODNN7EXAMPLE"' > "$R/deep/er/cloud.py"
+expect "any-file rule, commit mode (sub-folder)" 1 "AWS access key id" sh -c "cd '$R' && sh '$H/security-check.sh' --files deep/er/cloud.py"
+out=$(cd "$T" && printf '{"tool_input":{"file_path":"%s"}}' "$R/deep/er/cloud.py" | sh "$H/security-check.sh" 2>&1)
+case "$out" in *'"decision":"block"'*'AWS access key'*) ok ;; *) bad "any-file rule, hook mode from another folder" "$(printf '%s' "$out" | cut -c1-200)" ;; esac
+rm -rf "$R/deep"
 
 # ---------------------------------------------------------------- 6. commit-msg (git standard)
 R4="$T/cm"; newrepo "$R4"; mkdir -p "$R4/.aidlc/hooks"

@@ -10,7 +10,7 @@ correct.
 
 Workflow names below are agent-neutral. Run them as follows:
 - `/write-story` in Claude Code and Cursor
-- `/aidlc:write-story` in Gemini CLI
+- `/write-story` in Antigravity CLI (`/aidlc:write-story` in legacy Gemini CLI)
 - the `write-story` prompt in Copilot
 - in Codex or any other agent, say "run the write-story workflow"
 

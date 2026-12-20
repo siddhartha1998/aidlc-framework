@@ -31,6 +31,7 @@ if [ -n "$top" ] && [ -f "$top/.aidlc/hooks/aidlc-hook.sh" ] && [ -f "$top/aidlc
   if [ "$registered" = yes ]; then
     cat >/dev/null                                                   # drain the payload; allow
     [ "$AGENT" = cursor ] && case "$EVENT" in pre-*) printf '{"permission":"allow"}\n' ;; prompt) printf '{"continue":true}\n' ;; *) printf '{}\n' ;; esac
+    [ "$AGENT" = antigravity ] && printf '{}\n'     # its "no opinion"; empty output is logged as a failure
     exit 0
   fi
   exec sh "$top/.aidlc/hooks/aidlc-hook.sh" "$AGENT" "$EVENT"

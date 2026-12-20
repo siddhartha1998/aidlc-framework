@@ -9,7 +9,7 @@ conversation, not a sprint.
 
 Workflow names below are agent-neutral. Run them as follows:
 - `/test-plan` in Claude Code and Cursor
-- `/aidlc:test-plan` in Gemini CLI
+- `/test-plan` in Antigravity CLI (`/aidlc:test-plan` in legacy Gemini CLI)
 - the `test-plan` prompt in Copilot
 - in Codex or any other agent, say "run the test-plan workflow"
 

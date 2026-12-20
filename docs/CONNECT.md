@@ -74,7 +74,8 @@ Installs use `winget` on Windows and `brew` on macOS. On Linux it prints the ins
   | Agent | Where |
   |---|---|
   | Claude Code | `/mcp` |
-  | Gemini CLI | `/mcp auth azure-devops` (or `github`, `gitlab`) |
+  | Antigravity CLI | as its MCP docs describe (https://antigravity.google/docs/mcp/); the server is in `.agents/mcp_config.json` |
+  | Gemini CLI (legacy) | `/mcp auth azure-devops` (or `github`, `gitlab`) |
   | Codex | `codex mcp login azure-devops` |
   | Cursor | Settings → MCP |
   | VS Code / Copilot | **Start** on the server in `.mcp.json` |

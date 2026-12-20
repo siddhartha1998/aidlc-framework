@@ -22,10 +22,10 @@ Day-to-day work for every role is Part F.
 | **Git** | [Git for Windows](https://git-scm.com/download/win). During setup choose **"Git from the command line and also from 3rd-party software"**, and keep **"Checkout as-is, commit Unix-style"** or the default | `xcode-select --install` or `brew install git` | `sudo apt install git` (or your distro's package) |
 | **A shell** | comes with Git for Windows (**Git Bash**) | built in | built in |
 | **node or python** (optional) | lets `init` merge into an *existing* `.claude/settings.json` / `.gemini/settings.json`; without one it writes a `.aidlc-proposed` file to merge by hand | same | same |
-| **Your AI agent** | Claude Code, Gemini CLI, Codex, Cursor or GitHub Copilot — whichever your team uses | same | same |
+| **Your AI agent** | Claude Code, Antigravity CLI (`agy`, which replaced Gemini CLI), Codex, Cursor or GitHub Copilot — whichever your team uses | same | same |
 | **Your stack's tools** | `dotnet`, `node`/`npm`, `python`/`ruff`, `go`, `java`/`mvn`… — the formatters and linters the code standard runs (a missing tool is skipped with a note; CI still runs it) | same | same |
 
-> **Windows, Cursor or Gemini users:** these agents run hooks with `sh`. Check it is on your PATH:
+> **Windows, Cursor, Antigravity or Gemini users:** these agents run hooks with `sh`. Check it is on your PATH:
 > open PowerShell and run `sh --version`. If it is not found, re-run the Git installer and pick
 > *"Use Git and optional Unix tools from the Command Prompt"*, or add `C:\Program Files\Git\bin`
 > to PATH. (Claude Code, Codex and Copilot do not need this.)
@@ -42,12 +42,12 @@ chooses (your AI agent, your stack, your processes, your CI) and nothing else.
 
 ```powershell
 # Windows (PowerShell)  ->  %USERPROFILE%\.aidlc; `aidlc` then works in cmd, PowerShell and Git Bash
-irm https://raw.githubusercontent.com/siddhartha1998/aidlc-framework/v0.8.0/install.ps1 | iex
+irm https://raw.githubusercontent.com/siddhartha1998/aidlc-framework/v0.9.0/install.ps1 | iex
 ```
 
 ```sh
 # macOS / Linux / Git Bash  ->  ~/.aidlc; `aidlc` then works in bash and zsh (on Windows also cmd and PowerShell)
-curl -fsSL https://raw.githubusercontent.com/siddhartha1998/aidlc-framework/v0.8.0/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/siddhartha1998/aidlc-framework/v0.9.0/install.sh | sh
 ```
 
 Git uses your normal login. Maintainers who change the framework clone it in full instead
@@ -56,7 +56,7 @@ Git uses your normal login. Maintainers who change the framework clone it in ful
 ### A3. Check the `aidlc` command
 
 **Open a new terminal** (in VS Code: restart VS Code, its terminals keep the old PATH) and run
-`aidlc version`. It prints `0.8.0`.
+`aidlc version`. It prints `0.9.0`.
 
 How it works: the installer runs `aidlc path`, which puts the framework's `bin` folder on PATH:
 on Windows in your user PATH (cmd and PowerShell run `aidlc.cmd` from it, Git Bash runs the
@@ -289,7 +289,8 @@ the root and every part repository you have cloned, and names the ones still to 
    | Agent | Do this |
    |---|---|
    | Claude Code | nothing — it reads `.claude/settings.json` |
-   | Gemini CLI | approve the project hooks when Gemini asks (they are fingerprinted) |
+   | Antigravity CLI | trust the project folder if `agy` asks; on Windows make sure `sh --version` works in cmd (A1) |
+   | Gemini CLI (legacy) | approve the project hooks when Gemini asks (they are fingerprinted) |
    | Codex | trust the project when asked, then run `/hooks` and approve the AIDLC hooks |
    | Cursor | nothing; on Windows make sure `sh --version` works in PowerShell (A1) |
    | GitHub Copilot | CLI: nothing. Cloud agent: works once `.github/hooks/aidlc.json` is on the default branch |
@@ -309,8 +310,8 @@ themselves.
 
 | Agent | How you run the `write-story` workflow |
 |---|---|
-| Claude Code, Cursor | `/write-story` |
-| Gemini CLI | `/aidlc:write-story` |
+| Claude Code, Cursor, Antigravity CLI | `/write-story` |
+| Gemini CLI (legacy) | `/aidlc:write-story` |
 | GitHub Copilot | the `write-story` prompt file (`/write-story` in chat) |
 | Codex and any other agent | "run the write-story workflow" |
 
@@ -350,11 +351,11 @@ Branch names carry the work item: `feat/12345-refund-api`, `fix/BUG-0007-login-l
 When Platform releases a new version:
 
 ```sh
-git -C ~/.aidlc fetch --depth 1 origin v0.8.0 && git -C ~/.aidlc checkout -q FETCH_HEAD   # the new tag
+git -C ~/.aidlc fetch --depth 1 origin v0.9.0 && git -C ~/.aidlc checkout -q FETCH_HEAD   # the new tag
 cd path/to/your-project
 aidlc sync .              # refreshes .aidlc/ (engine, stacks, workflows) to the new version
 aidlc doctor .
-git add .aidlc && git commit -m "chore: imark-aidlc 0.8.0"
+git add .aidlc && git commit -m "chore: imark-aidlc 0.9.0"
 ```
 
 **Changing the setup** (add an agent, switch on a gate, change CI): the tech lead runs
@@ -380,7 +381,8 @@ said "no" to earlier (an agent, a process, a standard), change the answer by run
 | CI: `ai-review: no API key` | add the team's key as a secret CI variable (C5) |
 | Any red pipeline | run the `fix-build` workflow: it reads the failed logs under your own sign-in |
 | `$'\r': command not found` from a hook | the scripts were checked out with Windows line endings. `git add --renormalize . && git checkout -- .aidlc .githooks` (the `.gitattributes` `init` wrote prevents it from now on) |
-| Cursor / Gemini hooks do nothing on Windows | `sh` is not on PATH — see A1 |
+| Cursor / Antigravity / Gemini hooks do nothing on Windows | `sh` is not on PATH — see A1 |
+| Moved from Gemini CLI to Antigravity CLI (`agy`) and the checks stopped | `agy` never loads `.gemini/settings.json` hooks. Re-run `aidlc init`, change the setup, and add the `antigravity` agent (`aidlc doctor` warns about this) |
 | Codex hooks do nothing | trust the project and approve the hooks in `/hooks` |
 | Commits are not checked | `git config core.hooksPath .githooks` in this clone |
 | "Blocked by the task-description gate" | the branch's story has no acceptance criteria: write `docs/work/<ID>/story.md` (`write-story`), or name the branch `<type>/<ID>-<slug>` |

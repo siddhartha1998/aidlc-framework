@@ -169,6 +169,31 @@ case "$out" in *"[100%]"*"Engine refreshed"*) ok_ ;; *) no_ "progress: sync ends
 out=$(AIDLC_PROGRESS=always sh "$A" join "$R" --no-test 2>&1)
 case "$out" in *"[100%]"*"Joined"*) ok_ ;; *) no_ "progress: join ends at 100%" "$(printf '%s' "$out" | tail -3)" ;; esac
 
+# ================================================================ 7. Antigravity CLI (Gemini CLI's successor)
+R="$T/agy"; mkdir -p "$R"; git -C "$R" init -q; echo '{"name":"g"}' > "$R/package.json"
+out=$(sh "$A" init "$R" --yes --agents antigravity --ci github --tracker github --connect mcp 2>&1)
+case "$out" in *"Self-test passed."*) ok_ ;; *) no_ "antigravity: self-test passes" "$(printf '%s' "$out" | grep -E 'FAIL|Self-test' | head -5)" ;; esac
+grepf  "antigravity: hooks file"              'aidlc-hook\.sh antigravity pre-edit' "$R/.agents/hooks.json"
+grepf  "antigravity: native events"           '"PreInvocation"' "$R/.agents/hooks.json"
+grepf  "antigravity: Antigravity tool names"  'write_file\|edit_file' "$R/.agents/hooks.json"
+grepf  "antigravity: shell matcher"           '\^run_command\$' "$R/.agents/hooks.json"
+grepf  "antigravity: MCP matcher"             'call_mcp_tool\|mcp_' "$R/.agents/hooks.json"
+nogrep "antigravity: no hooks key at the top (never loaded there)" '^  "hooks"' "$R/.agents/hooks.json"
+valid_json "antigravity: hooks.json is JSON"  "$R/.agents/hooks.json"
+has    "antigravity: workflows as skills"     "$R/.agents/skills/write-story/SKILL.md"
+grepf  "antigravity: skill names itself"      '^name: write-story$' "$R/.agents/skills/write-story/SKILL.md"
+grepf  "antigravity: skill description quoted" '^description: ".+"$' "$R/.agents/skills/write-story/SKILL.md"
+has    "antigravity: coding-discipline skill" "$R/.agents/skills/coding-discipline/SKILL.md"
+grepf  "antigravity: MCP config"              '"serverUrl": "https://api.githubcopilot.com/mcp/"' "$R/.agents/mcp_config.json"
+valid_json "antigravity: mcp_config.json is JSON" "$R/.agents/mcp_config.json"
+hasnt  "antigravity: no Gemini settings"      "$R/.gemini/settings.json"
+has    "antigravity: adapter vendored"        "$R/.aidlc/hooks/adapters/antigravity.sh"
+out=$(sh "$A" doctor "$R" 2>&1)
+case "$out" in *"antigravity: .agents/hooks.json"*) ok_ ;; *) no_ "antigravity: doctor checks the hooks file" "$(printf '%s' "$out" | grep -i antigravity | head -3)" ;; esac
+P="$T/agy-policy"; sh "$A" policy "$P" --agents antigravity >/dev/null 2>&1
+grepf  "antigravity: org policy hooks"        'aidlc-org-hook\.sh\\" antigravity pre-shell' "$P/antigravity/hooks.json"
+valid_json "antigravity: org hooks.json is JSON" "$P/antigravity/hooks.json"
+
 rm -rf "$T"
 echo "pass=$pass fail=$fail"
 [ "$fail" -eq 0 ]

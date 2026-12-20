@@ -6,7 +6,7 @@ own the technical approach, and you do not need the code checked out.
 
 Workflow names below are agent-neutral. Run them as follows:
 - `/sprint-plan` in Claude Code and Cursor
-- `/aidlc:sprint-plan` in Gemini CLI
+- `/sprint-plan` in Antigravity CLI (`/aidlc:sprint-plan` in legacy Gemini CLI)
 - the `sprint-plan` prompt in Copilot
 - in Codex or any other agent, say "run the sprint-plan workflow"
 

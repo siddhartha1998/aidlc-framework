@@ -3,6 +3,64 @@
 All notable changes to imark-aidlc. Versions follow [semver](https://semver.org): a project
 bumps its pinned version deliberately with `aidlc sync`.
 
+## 0.9.0 — Antigravity CLI support; security check fixed
+
+### Antigravity CLI support (Gemini CLI's successor)
+
+Google replaced Gemini CLI with **Antigravity CLI** (`agy`) on 2026-06-18. Antigravity never
+loads hooks from `.gemini/settings.json`, renames the hook events and tools, and sends a
+different payload. So **a project set up for `gemini` runs without guardrails under `agy`**, and
+nothing reports it.
+
+- **New `antigravity` agent.** `init` writes:
+  - `.agents/hooks.json`, in Antigravity's native format: `PreToolUse` for `write_file`,
+    `edit_file`, `run_command` and MCP calls; `PostToolUse`; `Stop`; and `PreInvocation` for the
+    prompt;
+  - the workflows as skills (`.agents/skills/<name>/`, run as `/<name>`);
+  - the tracker's MCP server in `.agents/mcp_config.json`.
+- **The prompt check runs once per prompt.** There is no per-prompt event in a workspace hooks
+  file, so the prompt hook runs before every model call, and the engine acts only on the first
+  call of each new prompt. A refused prompt shows the person an error and ends the turn before
+  the model is called.
+- **The engine reads Antigravity's payload:**
+  - camelCase fields;
+  - the tool call in `toolCall.args` with capitalised keys (`Path`, `Content`, `CommandLine`,
+    `Target`, `Replacement`);
+  - `call_mcp_tool` with `ServerName` and `ToolName`;
+  - `continuationActive`.
+
+  The developer sign-off guard covers `edit_file` and `write_file`.
+- **Antigravity has a real "ask"**, so MCP changes and risky commands ask the person instead of
+  being refused.
+- **Detection and checks:**
+  - `init` picks `antigravity` on a PC with `agy`, or when the project already has
+    `.agents/hooks.json` or `.agents/mcp_config.json`.
+  - `doctor` checks `.agents/hooks.json`, and warns a project that still has only `gemini` on a
+    PC with `agy`.
+  - `join`, the self-test and `aidlc policy` (`antigravity/hooks.json` for
+    `~/.gemini/config/hooks.json`) cover it too.
+- **`gemini` stays, marked legacy**, for teams still on Gemini CLI.
+- **Caveats** (in `docs/AGENTS.md`):
+  - Antigravity **fails open**: a hook that crashes or times out lets the action through, so
+    pre-commit and CI matter more.
+  - On Windows, hooks run through `cmd.exe`, so Git's `sh` must be on `PATH`.
+  - The hook's working directory and the CLI's trust prompt are not documented, and this has not
+    yet been run in a live `agy` session.
+
+### Fixed: the security check missed most files (all agents, commit time, CI)
+
+The "any file" rules (cloud keys, tokens, private keys: the `*` rules) expanded `*` to the file
+names in the folder the check ran from. A secret in `src/config.ts` was reported only if a file
+named `config.ts` also sat in that folder. This affected the edit-time check for every agent, the
+pre-commit check and the CI check, and had been there since the first release. The patterns are
+now matched as patterns.
+
+- **Run `aidlc sync`** to get the fix. Then run
+  `sh .aidlc/hooks/security-check.sh --files $(git ls-files)` once over the code, because
+  secrets committed before the fix were not caught.
+- **Tests:** two regression tests (a sub-folder file, checked from another folder); 20
+  Antigravity cases in `tests/run-adapters.sh` and 19 in `tests/run-init.sh`.
+
 ## 0.8.0 — fewer tokens, better code: compact guidance, code map, coding-discipline skill
 
 **Fewer tokens, better code.**

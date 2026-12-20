@@ -101,12 +101,14 @@ $(grep -v -E '^[[:space:]]*(#|$)' "$_top/.aidlc/security-rules.txt" | tr -d '\r'
 FINDINGS=""; NBLOCK=0; NWARN=0
 
 glob_match() {  # glob_match <path> <comma-globs>
-  b=$(basename "$1"); old=$IFS; IFS=,
+  # set -f: the globs are patterns for case, never file names. Without it "*" expanded to the
+  # files in the current folder, and the any-file rules (keys, tokens) missed most files.
+  b=${1##*/}; old=$IFS; IFS=,; set -f
   for g in $2; do
     # shellcheck disable=SC2254
-    case "$b" in $g) IFS=$old; return 0 ;; esac
+    case "$b" in $g) IFS=$old; set +f; return 0 ;; esac
   done
-  IFS=$old; return 1
+  IFS=$old; set +f; return 1
 }
 
 scan_file() {

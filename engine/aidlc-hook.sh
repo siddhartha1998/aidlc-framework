@@ -1,7 +1,7 @@
 #!/bin/sh
 # aidlc-hook.sh <agent> <event> — the ONE entry point every AI coding agent calls.
 #
-#   agent: claude | gemini | codex | cursor | copilot
+#   agent: claude | antigravity | codex | cursor | copilot | gemini (legacy Gemini CLI)
 #   event: prompt | pre-edit | pre-shell | pre-mcp | post-edit | stop
 #
 # It translates the agent's hook payload into the canonical (Claude-Code-shaped) JSON the
@@ -81,13 +81,15 @@ eval "$(printf '%s' "$RAW" | awk -v ev="$EVENT" '
   BEGIN { RS = "\001" }
   {
     raw = $0; src = raw
-    a = getv(raw, "toolArgs"); if (a ~ /^[ \t\r\n]*\{/) src = a
-    session = first(raw, "session_id sessionId conversation_id")
+    # Antigravity: {"toolCall": {"name": ..., "args": {"Path", "Content", "CommandLine" ...}}}
+    a = getv(raw, "toolArgs"); if (a ~ /^[ \t\r\n]*\{/) src = a; else if ((p = index(raw, "\"toolCall\"")) > 0) src = substr(raw, p)
+    session = first(raw, "session_id sessionId conversation_id conversationId")
     cwd = getv(raw, "cwd"); gsub(/\\/, "/", cwd)
-    prompt = getv(raw, "prompt")
-    command = getv(src, "command")
-    tool = first(raw, "tool_name toolName")
-    stop = (raw ~ /"stop_hook_active"[ \t]*:[ \t]*true/ || raw ~ /"loop_count"[ \t]*:[ \t]*[1-9]/) ? "true" : "false"
+    prompt = getv(raw, "prompt"); if (prompt == "" && ev == "prompt") prompt = getv(raw, "lastUserInput")
+    command = first(src, "command CommandLine")
+    tool = first(raw, "tool_name toolName"); if (tool == "" && src != raw && index(raw, "\"toolCall\"")) tool = getv(src, "name")
+    if (tool == "call_mcp_tool") tool = "mcp_" getv(src, "ServerName") "_" getv(src, "ToolName")
+    stop = (raw ~ /"stop_hook_active"[ \t]*:[ \t]*true/ || raw ~ /"continuationActive"[ \t]*:[ \t]*true/ || raw ~ /"loop_count"[ \t]*:[ \t]*[1-9]/) ? "true" : "false"
     files = ""
     if (ev == "pre-edit" || ev == "post-edit") {
       if (tool == "apply_patch" || command ~ /^\*\*\* Begin Patch/) {
@@ -95,7 +97,7 @@ eval "$(printf '%s' "$RAW" | awk -v ev="$EVENT" '
         for (i = 1; i <= n; i++) if (L[i] ~ /^\*\*\* (Add File|Update File|Delete File|Move to): /) {
           f = L[i]; sub(/^\*\*\* [A-Za-z ]+: /, "", f); sub(/\r$/, "", f); files = files (files == "" ? "" : "\n") f }
         command = ""
-      } else files = first(src, "file_path filePath path absolute_path target_file")
+      } else files = first(src, "file_path filePath path absolute_path target_file Path")
       gsub(/\\/, "/", files)
     }
     # The sign-off of the developer (story/bug Implementation record) belongs to the person, never
@@ -112,8 +114,8 @@ eval "$(printf '%s' "$RAW" | awk -v ev="$EVENT" '
         # every edit of a multi-edit: each "new_string" / "old_string" in turn
         s = src; while ((p = index(s, "\"new_string\"")) > 0) { nt = nt "\n" getv(s, "new_string"); s = substr(s, p + 12) }
         s = src; while ((p = index(s, "\"old_string\"")) > 0) { ot = ot "\n" getv(s, "old_string"); s = substr(s, p + 12) }
-        nt = nt "\n" first(src, "content newString new_str file_text")
-        ot = ot "\n" first(src, "oldString old_str")
+        nt = nt "\n" first(src, "content newString new_str file_text Content Replacement")
+        ot = ot "\n" first(src, "oldString old_str Target")
       }
       n = split(nt, L, "\n")
       for (i = 1; i <= n; i++) {
@@ -157,6 +159,8 @@ eval "$(printf '%s' "$RAW" | awk -v ev="$EVENT" '
     print "COMMAND=" sq(command); print "TOOL=" sq(tool); print "FILES=" sq(files); print "STOP_ACTIVE=" stop
     print "E_SESSION=" sq(je(session)); print "E_CWD=" sq(je(cwd)); print "E_PROMPT=" sq(je(prompt)); print "E_COMMAND=" sq(je(command))
     print "NOW=" now; print "KEY=" hash(ev "|" ks "|" files "|" command "|" prompt "|" stop "|" signl)
+    if (ev == "post-edit") print "RESULT=" sq(getv(raw, "result"))
+    if (ev == "prompt") print "TURN=" hash(session "|" prompt)
   }')"
 
 PROJECT=${CLAUDE_PROJECT_DIR:-${CURSOR_PROJECT_DIR:-${GEMINI_PROJECT_DIR:-}}}
@@ -189,6 +193,18 @@ case "$EVENT" in
              if [ ! -f "$EDITS/$SID.txt" ]; then FAST=1
              elif [ -f "$EDITS/$SID.stopok" ]; then FAST=1; fi ;;   # removed by every new edit
 esac
+
+# Antigravity has no per-prompt hook event in a workspace hooks.json: its prompt hook runs before
+# EVERY model call of a turn (PreInvocation). Only the first call of a new user prompt does the
+# prompt work; the other calls of that turn pass at once. A refused prompt is not recorded, so
+# asking it again is checked again.
+_tf=""
+if [ "$AGENT" = antigravity ] && [ "$EVENT" = prompt ] && [ -n "$GITDIR" ]; then
+  _tf="$GITDIR/aidlc-cache/agy-turn-$SID"; _lt=""
+  [ -f "$_tf" ] && read -r _lt < "$_tf"
+  if [ "$_lt" = "${TURN:-}" ]; then FAST=1
+  else mkdir -p "$GITDIR/aidlc-cache" 2>/dev/null; echo "${TURN:-}" > "$_tf"; fi
+fi
 
 if [ -z "$FAST" ]; then
 aidlc_load "$CWD"
@@ -457,6 +473,7 @@ fi
 
 if [ -z "${REPLAYED:-}" ] && [ -z "$FAST" ]; then
   dispatch
+  [ -n "$BLOCK" ] && [ -n "$_tf" ] && rm -f "$_tf"
   if [ -n "$STATE" ]; then
     { for _n in DENY ASK CTX BLOCK SYS; do sqesc "$_n"; printf "%s='%s'\n" "$_n" "$SQ"; done; } > "$STATE/out.tmp" && mv "$STATE/out.tmp" "$STATE/out"
   fi

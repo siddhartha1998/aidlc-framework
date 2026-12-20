@@ -31,7 +31,8 @@ CI/CD and deployment files and documents. BA and PM may change documents only. T
 | Tier | Agent | How the rules bind it |
 |---|---|---|
 | 1 | **Claude Code** | native hooks on all five events (prompt, pre-edit, pre-shell, post-edit, stop), plus pre-commit and CI |
-| 1 | **Gemini CLI** | native hooks on all five events, plus pre-commit and CI |
+| 1 | **Antigravity CLI** (`agy`, Gemini CLI's successor) | native hooks in `.agents/hooks.json` (the prompt check runs once per prompt; a crashed hook fails open), plus pre-commit and CI |
+| 1 | **Gemini CLI** (legacy) | native hooks on all five events, plus pre-commit and CI. Antigravity CLI does not load them |
 | 1 | **OpenAI Codex** | native hooks on all five events (edits arrive as `apply_patch`), plus pre-commit and CI |
 | 1 | **Cursor** | native hooks (the prompt hook can block but cannot add context), plus pre-commit and CI |
 | 1 | **GitHub Copilot** (CLI, cloud agent) | pre-tool, post-tool and stop hooks (the prompt hook cannot block), plus pre-commit and CI |
@@ -113,8 +114,8 @@ Full contract: [docs/SDLC-PHASES.md](docs/SDLC-PHASES.md).
 
 Ask the `aidlc` workflow "I'm a QA and the story is merged, what now?" and it answers from
 this table. Commands are named differently per agent:
-- `/write-story` in Claude Code and Cursor
-- `/aidlc:write-story` in Gemini CLI
+- `/write-story` in Claude Code, Cursor and Antigravity CLI
+- `/aidlc:write-story` in Gemini CLI (legacy)
 - a prompt file in Copilot
 - in Codex and tier-2 agents, ask for "the write-story workflow"
 
@@ -166,7 +167,7 @@ docs/  tests/                   for maintainers: never downloaded by the lightwe
 | A project chooses | It receives | Not |
 |---|---|---|
 | Claude only | `CLAUDE.md` with the rules, `.claude/`, the Claude adapter | `AGENTS.md`, other agents' configs |
-| Gemini / Codex / Cursor / Copilot | `AGENTS.md` (+ `CLAUDE.md` importing it if Claude too), their configs and adapters | anything for unselected agents |
+| Antigravity / Codex / Cursor / Copilot / Gemini | `AGENTS.md` (+ `CLAUDE.md` importing it if Claude too), their configs and adapters | anything for unselected agents |
 | .NET | `dotnet.conf`, .NET code-standard section, .NET tool configs | other stacks' files |
 | a guardrail off | — | its script |
 | no Codex / Copilot | — | the Windows `.ps1` shim |

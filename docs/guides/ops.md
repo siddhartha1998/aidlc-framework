@@ -6,7 +6,7 @@ from.
 
 Workflow names below are agent-neutral. Run them as follows:
 - `/release-plan` in Claude Code and Cursor
-- `/aidlc:release-plan` in Gemini CLI
+- `/release-plan` in Antigravity CLI (`/aidlc:release-plan` in legacy Gemini CLI)
 - the `release-plan` prompt in Copilot
 - in Codex or any other agent, say "run the release-plan workflow"
 

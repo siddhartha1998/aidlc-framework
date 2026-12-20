@@ -19,34 +19,35 @@ Two rules hold for every agent:
 
 ## 1. Summary
 
-| | Claude Code | Gemini CLI | OpenAI Codex | Cursor | GitHub Copilot |
-|---|---|---|---|---|---|
-| Hook config written by `init` | `.claude/settings.json` (or the org plugin) | `.gemini/settings.json` | `.codex/hooks.json` | `.cursor/hooks.json` | `.github/hooks/aidlc.json` |
-| Context file | `CLAUDE.md` with the rules (Claude-only project without an existing `AGENTS.md`), else `CLAUDE.md` → `@AGENTS.md` | `AGENTS.md` (via `context.fileName`) | `AGENTS.md` | `AGENTS.md` | `AGENTS.md` |
-| Workflows exposed as | plugin commands / `.claude/commands/` | `.gemini/commands/aidlc/*.toml` → `/aidlc:<name>` | "run the `<name>` workflow" (index in `AGENTS.md`) | `.cursor/commands/*.md` → `/<name>` | `.github/prompts/*.prompt.md` |
-| **prompt** guard (intent + context) | block + context | block + context | block + context | block only (no context injection) | **none** (cannot block) |
-| *Next steps* list after a workflow (by role) | from the prompt hook | from the prompt hook | from the prompt hook | from `AGENTS.md` | from `AGENTS.md` |
-| **pre-edit** (story gate, protected files) | ✔ | ✔ | ✔ every file in the `apply_patch` | ✔ via `preToolUse` `Write` | ✔ `edit`/`create` |
-| **pre-shell** (destructive guard) | ✔ allow/ask/deny | ✔ ask → deny | ✔ ask → deny | ✔ allow/ask/deny | ✔ ask (CLI) / ask → deny (cloud) |
-| **pre-mcp** (board / repo MCP tools: reads pass, changes ask, deletes deny) | ✔ allow/ask/deny | ✔ deny; changes go to Gemini's own confirmation | ✔ deny; changes go to Codex's own approval | ✔ allow/ask/deny (`beforeMCPExecution`) | not registered (Copilot's own tool approval) |
-| MCP server config written by `init` (`connect: mcp` / `both`) | `.mcp.json` | `.gemini/settings.json` `mcpServers` | `.codex/config.toml` `[mcp_servers]` | `.cursor/mcp.json` | `.mcp.json` (CLI and VS Code) |
-| **post-edit** (security after edit) | ✔ feedback to the model | ✔ replaces the tool result with the finding | ✔ feedback | runs, but no feedback channel (the stop gate re-checks) | ✔ additional context |
-| **stop** (doc gate, quality gate) | ✔ keeps working | ✔ retry with reason | ✔ continuation prompt | ✔ `followup_message` | ✔ `decision: block` |
-| Trust step | none | approve fingerprinted hooks | trust the project + `/hooks` | none | cloud: file must be on the default branch |
-| Org-wide config (`aidlc policy`) | managed settings | system `settings.json` | system `hooks.json` | enterprise `hooks.json` | user `~/.copilot/hooks/` (CLI only) |
-| Org-wide lock | machine `policy.yaml` (all agents) | same | same | same | same |
-| Windows | Git Bash (built in) | `sh` on `PATH` | `commandWindows` → `.ps1` shim | PowerShell runs `sh` → on `PATH` | `powershell` field → `.ps1` shim |
+| | Claude Code | Antigravity CLI | OpenAI Codex | Cursor | GitHub Copilot | Gemini CLI (legacy) |
+|---|---|---|---|---|---|---|
+| Hook config written by `init` | `.claude/settings.json` (or the org plugin) | `.agents/hooks.json` | `.codex/hooks.json` | `.cursor/hooks.json` | `.github/hooks/aidlc.json` | `.gemini/settings.json` |
+| Context file | `CLAUDE.md` with the rules (Claude-only project without an existing `AGENTS.md`), else `CLAUDE.md` → `@AGENTS.md` | `AGENTS.md` (and `GEMINI.md`) | `AGENTS.md` | `AGENTS.md` | `AGENTS.md` | `AGENTS.md` (via `context.fileName`) |
+| Workflows exposed as | plugin commands / `.claude/commands/` | skills `.agents/skills/<name>/` → `/<name>` | "run the `<name>` workflow" (index in `AGENTS.md`) | `.cursor/commands/*.md` → `/<name>` | `.github/prompts/*.prompt.md` | `.gemini/commands/aidlc/*.toml` → `/aidlc:<name>` |
+| **prompt** guard (intent + context) | block + context | block + context, once per prompt (before the turn's first model call) | block + context | block only (no context injection) | **none** (cannot block) | block + context |
+| *Next steps* list after a workflow (by role) | from the prompt hook | from the prompt hook | from the prompt hook | from `AGENTS.md` | from `AGENTS.md` | from the prompt hook |
+| **pre-edit** (story gate, protected files) | ✔ | ✔ `write_file`/`edit_file` | ✔ every file in the `apply_patch` | ✔ via `preToolUse` `Write` | ✔ `edit`/`create` | ✔ |
+| **pre-shell** (destructive guard) | ✔ allow/ask/deny | ✔ allow/ask/deny | ✔ ask → deny | ✔ allow/ask/deny | ✔ ask (CLI) / ask → deny (cloud) | ✔ ask → deny |
+| **pre-mcp** (board / repo MCP tools: reads pass, changes ask, deletes deny) | ✔ allow/ask/deny | ✔ allow/ask/deny (`call_mcp_tool` and `mcp_<server>_<tool>`) | ✔ deny; changes go to Codex's own approval | ✔ allow/ask/deny (`beforeMCPExecution`) | not registered (Copilot's own tool approval) | ✔ deny; changes go to Gemini's own confirmation |
+| MCP server config written by `init` (`connect: mcp` / `both`) | `.mcp.json` | `.agents/mcp_config.json` | `.codex/config.toml` `[mcp_servers]` | `.cursor/mcp.json` | `.mcp.json` (CLI and VS Code) | `.gemini/settings.json` `mcpServers` |
+| **post-edit** (security after edit) | ✔ feedback to the model | ✔ the finding is appended to the tool result | ✔ feedback | runs, but no feedback channel (the stop gate re-checks) | ✔ additional context | ✔ replaces the tool result with the finding |
+| **stop** (doc gate, quality gate) | ✔ keeps working | ✔ `decision: continue` | ✔ continuation prompt | ✔ `followup_message` | ✔ `decision: block` | ✔ retry with reason |
+| When the hook itself fails (crash, timeout, bad output) | blocks only on a deny | **fails open** (the action proceeds) | per Codex | per Cursor | per Copilot | per Gemini |
+| Trust step | none | trust the folder if `agy` asks (not documented for the CLI) | trust the project + `/hooks` | none | cloud: file must be on the default branch | approve fingerprinted hooks |
+| Org-wide config (`aidlc policy`) | managed settings | user `~/.gemini/config/hooks.json` | system `hooks.json` | enterprise `hooks.json` | user `~/.copilot/hooks/` (CLI only) | system `settings.json` |
+| Org-wide lock | machine `policy.yaml` (all agents) | same | same | same | same | same |
+| Windows | Git Bash (built in) | `cmd.exe` runs `sh` → on `PATH` | `commandWindows` → `.ps1` shim | PowerShell runs `sh` → on `PATH` | `powershell` field → `.ps1` shim | `sh` on `PATH` |
 
 ## 2. Event mapping
 
-| Engine event | Guardrails run | Claude | Gemini | Codex | Cursor | Copilot |
-|---|---|---|---|---|---|---|
-| `prompt` | intent-guard, prompt-gate | `UserPromptSubmit` | `BeforeAgent` | `UserPromptSubmit` | `beforeSubmitPrompt` | not registered |
-| `pre-edit` | story-gate (per file; protected files) | `PreToolUse` `Edit\|Write\|MultiEdit\|NotebookEdit` | `BeforeTool` `write_file\|replace` | `PreToolUse` `^apply_patch$` | `preToolUse` `Write` | `preToolUse` `edit\|create` |
-| `pre-shell` | bash-guard | `PreToolUse` `Bash\|PowerShell` | `BeforeTool` `run_shell_command` | `PreToolUse` `^Bash$` | `beforeShellExecution` | `preToolUse` `bash\|powershell` |
-| `pre-mcp` | MCP tool check (built in): get/list/search pass, create/update/merge/run ask, delete deny | `PreToolUse` `mcp__.*` | `BeforeTool` `mcp_.*` | `PreToolUse` `^mcp__.*` | `beforeMCPExecution` | not registered |
-| `post-edit` | edit log, security-check | `PostToolUse` (edit tools) | `AfterTool` `write_file\|replace` | `PostToolUse` `^apply_patch$` | `afterFileEdit` | `postToolUse` `edit\|create` |
-| `stop` | doc-stop-gate, quality-gate | `Stop` | `AfterAgent` | `Stop` | `stop` | `agentStop` |
+| Engine event | Guardrails run | Claude | Antigravity | Codex | Cursor | Copilot | Gemini (legacy) |
+|---|---|---|---|---|---|---|---|
+| `prompt` | intent-guard, prompt-gate | `UserPromptSubmit` | `PreInvocation` (first model call of each new prompt) | `UserPromptSubmit` | `beforeSubmitPrompt` | not registered | `BeforeAgent` |
+| `pre-edit` | story-gate (per file; protected files) | `PreToolUse` `Edit\|Write\|MultiEdit\|NotebookEdit` | `PreToolUse` `^(write_file\|edit_file)$` | `PreToolUse` `^apply_patch$` | `preToolUse` `Write` | `preToolUse` `edit\|create` | `BeforeTool` `write_file\|replace` |
+| `pre-shell` | bash-guard | `PreToolUse` `Bash\|PowerShell` | `PreToolUse` `^run_command$` | `PreToolUse` `^Bash$` | `beforeShellExecution` | `preToolUse` `bash\|powershell` | `BeforeTool` `run_shell_command` |
+| `pre-mcp` | MCP tool check (built in): get/list/search pass, create/update/merge/run ask, delete deny | `PreToolUse` `mcp__.*` | `PreToolUse` `^(call_mcp_tool\|mcp_.*)$` | `PreToolUse` `^mcp__.*` | `beforeMCPExecution` | not registered | `BeforeTool` `mcp_.*` |
+| `post-edit` | edit log, security-check | `PostToolUse` (edit tools) | `PostToolUse` `^(write_file\|edit_file)$` | `PostToolUse` `^apply_patch$` | `afterFileEdit` | `postToolUse` `edit\|create` | `AfterTool` `write_file\|replace` |
+| `stop` | doc-stop-gate, quality-gate | `Stop` | `Stop` | `Stop` | `stop` | `agentStop` | `AfterAgent` |
 
 ## 3. Per agent
 
@@ -58,7 +59,38 @@ format, and every other agent's payload is normalised to it.
 - Org-wide: `aidlc policy` writes managed settings with the org hooks and deny rules (reading
   `.env` and keys, force push, `--no-verify`); the machine `policy.yaml` locks guardrails.
 
-### Gemini CLI
+### Antigravity CLI (`agy`)
+Google replaced Gemini CLI with Antigravity CLI on 2026-06-18. Antigravity **never loads hooks
+from `.gemini/settings.json`**, so a project set up for `gemini` is unguarded under `agy`.
+Select `antigravity` instead (`init` picks it on a PC with `agy`; `doctor` warns when a project
+still has only `gemini`).
+- **Hooks**: `.agents/hooks.json`, native format (a hook name, then events; tool events have a
+  `matcher` regex on the tool name). Commands run through `sh` on macOS/Linux and `cmd.exe` on
+  Windows, so Git's `sh` must be on `PATH` there.
+- **Payload**: camelCase (`conversationId`, `cwd`, `lastUserInput`) with the tool call in
+  `toolCall: {name, args}`. The args use capitalised keys: `Path`, `Content`, `Target`,
+  `Replacement`, `CommandLine`. MCP calls come as `call_mcp_tool` (`ServerName`, `ToolName`) or
+  `mcp_<server>_<tool>`. The dispatcher normalises all of it.
+- **Prompt**: a workspace hooks file has no per-prompt event. The prompt hook runs on
+  `PreInvocation`, before every model call, and the engine acts only on the first call of a new
+  prompt (the others answer `{}` at once). Guidance goes in as an injected system message. A
+  refused prompt shows the person an error and ends the turn before the model is called.
+- **Decisions**: PreToolUse `{"decision":"deny"|"ask","reason":…}` (Antigravity has a real
+  `ask`). A post-edit finding is appended to the tool result (`overwriteResult`). Stop:
+  `{"decision":"continue","reason":…}`.
+- **Fails open.** A crashed or timed-out hook, or invalid output, lets the action proceed. The
+  adapter always prints valid JSON, and pre-commit and CI still check everything. Antigravity's
+  organization-required hooks fail closed; consider them where your plan has them.
+- **Workflows** become skills, `.agents/skills/<name>/SKILL.md`, run as `/<name>`. Codex and
+  Copilot also read `.agents/skills/`, so in a mixed team they see the workflows as skills too.
+- **MCP**: `.agents/mcp_config.json` (`serverUrl` for remote servers).
+- **Not verified in a live `agy` session yet**, nor documented for the CLI: the hook's working
+  directory (the generated command is relative to the project root, like Cursor's) and whether
+  the CLI asks you to trust a project's hooks. Run `aidlc selftest` and one real prompt in `agy`
+  before relying on it.
+
+### Gemini CLI (legacy)
+Kept for teams still on Gemini CLI. Under Antigravity CLI none of this is loaded; see above.
 - Payloads already use `tool_input.file_path` and `tool_input.command`, so only the event names
   and the output differ. A deny becomes `{"decision":"deny","reason":…}`. Gemini has no `ask`,
   so asks become denies.
@@ -130,7 +162,7 @@ it (§5).
 | Agent | Reads skills from (project) |
 |---|---|
 | Claude Code | `.claude/skills/<name>/SKILL.md` |
-| Codex, Gemini CLI, GitHub Copilot | `.agents/skills/<name>/SKILL.md` (Copilot also reads `.claude/skills/`) |
+| Antigravity CLI, Codex, Gemini CLI, GitHub Copilot | `.agents/skills/<name>/SKILL.md` (Copilot also reads `.claude/skills/`) |
 | Cursor | not confirmed in Cursor's docs; it reads the same rules from `AGENTS.md` |
 
 An agent loads only each skill's name and description up front, and the body when the task
@@ -185,7 +217,8 @@ Allow about half a day, and no changes to any guardrail:
 
 Hook contracts were taken from each vendor's documentation (checked 2026-12):
 - Claude Code hooks: https://docs.claude.com/en/docs/claude-code/hooks
-- Gemini CLI hooks reference: https://geminicli.com/docs/hooks/reference/
+- Antigravity CLI hooks: https://antigravity.google/docs/hooks/ (migration from Gemini CLI: https://antigravity.google/docs/cli/gcli-migration/)
+- Gemini CLI hooks reference: https://geminicli.com/docs/hooks/reference/  (legacy)
 - OpenAI Codex hooks: https://developers.openai.com/codex/hooks
 - Cursor hooks: https://docs.grok.com/build/agents-window/hooks (redirected from cursor.com/docs/agent/hooks)
 - GitHub Copilot hooks reference: https://docs.github.com/en/copilot/reference/hooks-reference

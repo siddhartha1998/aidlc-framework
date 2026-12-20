@@ -4,7 +4,7 @@
 #   aidlc init   <dir> [--yes] [--dry-run]
 #                      [--structure single|combined] [--role backend|frontend|fullstack]
 #                      [--layout monorepo|workspace] [--parts backend=backend,frontend=frontend]
-#                      [--stack s1,s2] [--agents claude,gemini,codex,cursor,copilot]
+#                      [--stack s1,s2] [--agents claude,antigravity,codex,cursor,copilot,gemini]
 #                      [--ids ado|jira|dataplane] [--ci azure|github|gitlab|none] [--mode new|existing]
 #                      [--no-test | --no]   skip the self-test that runs after init
 #                      [--org-policy]       also generate org-wide policy files (aidlc-org-policy/)
@@ -47,7 +47,7 @@ FW=$(cd "$(dirname "$0")/.." && pwd)
 VERSION=$(tr -d '\r' < "$FW/VERSION" 2>/dev/null || echo "0.0.0")
 HOOKS="$FW/engine"
 STACKS_DIR="$FW/stacks"
-ALL_AGENTS="claude gemini codex cursor copilot"
+ALL_AGENTS="claude antigravity codex cursor copilot gemini"   # gemini: legacy Gemini CLI (replaced by Antigravity CLI, 2026-06-18)
 
 say()  { _pclr; printf '%s\n' "$*"; _pdraw; }
 # rel <text> : REL = the text with "<repo>/" removed. Built-ins only (no subshell, no process):
@@ -379,7 +379,12 @@ detect_parts() {  # detect_parts <dir> : "folder=role ..." for each sub-folder w
 detect_agents() {
   a=""
   { [ -d "$1/.claude" ] || [ -f "$1/CLAUDE.md" ]; } && a="$a claude"
-  { [ -d "$1/.gemini" ] || [ -f "$1/GEMINI.md" ]; } && a="$a gemini"
+  # Antigravity CLI (agy) replaced Gemini CLI on 2026-06-18 and reads the same GEMINI.md: a Gemini
+  # project on a PC with agy, or one with an .agents/ hook or MCP config, is an Antigravity one.
+  if [ -f "$1/.agents/hooks.json" ] || [ -f "$1/.agents/mcp_config.json" ]; then a="$a antigravity"
+  elif [ -d "$1/.gemini" ] || [ -f "$1/GEMINI.md" ]; then
+    if command -v agy >/dev/null 2>&1; then a="$a antigravity"; else a="$a gemini"; fi
+  fi
   [ -d "$1/.codex" ] && a="$a codex"
   { [ -d "$1/.cursor" ] || [ -f "$1/.cursorrules" ]; } && a="$a cursor"
   { [ -f "$1/.github/copilot-instructions.md" ] || [ -d "$1/.github/prompts" ] || [ -d "$1/.github/hooks" ]; } && a="$a copilot"
@@ -983,6 +988,7 @@ p1_min_acs: $P1_MIN" || { [ "$PRIOR" = yes ] && yaml_writeback "$G" "$KIND" "$G_
     prog "${PG}agent hooks: $a"
     case "$a" in
       claude) gen_claude "$G" ;;  gemini) gen_gemini "$G" ;;  codex) gen_codex "$G" ;;
+      antigravity) gen_antigravity "$G" ;;
       cursor) gen_cursor "$G" ;;  copilot) gen_copilot "$G" ;;
       *) warn "agent '$a' has no hook adapter: it reads AGENTS.md; pre-commit + CI enforce the standards (docs/AGENTS.md, tier 2)" ;;
     esac
@@ -1342,6 +1348,37 @@ prompt = \"\"\"Read .aidlc/workflows/$n.md and follow it step by step. Arguments
   wrappers_said "$1/.gemini/commands/aidlc/*.toml -> .aidlc/workflows/ (run as /aidlc:<name>)"
 }
 
+# Antigravity CLI (agy) - Gemini CLI's successor (2026-06-18). Workspace hooks live in
+# .agents/hooks.json (native format: https://antigravity.google/docs/hooks/); a hooks key in
+# .gemini/settings.json is never loaded. There is no per-prompt event there, so the prompt hook
+# runs on PreInvocation (before each model call) and the engine acts on the first call of each
+# new prompt only. Commands run through sh (macOS/Linux) or cmd.exe (Windows: Git's sh on PATH).
+# Workflows become skills (/write-story ...): Antigravity has no custom command files.
+gen_antigravity() {
+  c() { printf '{"type":"command","command":"sh .aidlc/hooks/aidlc-hook.sh antigravity %s","timeout":%s}' "$1" "$2"; }
+  propose "$1/.agents/hooks.json" "{
+  \"aidlc-guardrails\": {
+    \"PreInvocation\": [$(c prompt 15)],
+    \"PreToolUse\": [{\"matcher\": \"^(write_file|edit_file)\$\", \"hooks\": [$(c pre-edit 15)]},
+                     {\"matcher\": \"^run_command\$\", \"hooks\": [$(c pre-shell 25)]},
+                     {\"matcher\": \"^(call_mcp_tool|mcp_.*)\$\", \"hooks\": [$(c pre-mcp 15)]}],
+    \"PostToolUse\": [{\"matcher\": \"^(write_file|edit_file)\$\", \"hooks\": [$(c post-edit 30)]}],
+    \"Stop\": [$(c stop 280)]
+  }
+}"
+  NEWW=0
+  wf_load; for n in $WF_NAMES; do wf_meta "$n"
+    write_new "$1/.agents/skills/$n/SKILL.md" "---
+name: $n
+description: \"$(jesc "$WFD")\"
+---
+Read \`.aidlc/workflows/$n.md\` and follow it step by step. Arguments: whatever the person gave after /$n." >/dev/null && NEWW=$((NEWW+1))
+  done
+  wrappers_said "$1/.agents/skills/<workflow>/SKILL.md -> .aidlc/workflows/ (run as /<name>)"
+  [ -d "$1/.gemini/commands/aidlc" ] && warn "$1/.gemini/commands/aidlc/ is Gemini CLI's - Antigravity runs the workflows as /<name> skills instead; delete it once nobody uses Gemini CLI"
+  return 0
+}
+
 gen_codex() {
   c() { printf '{"type":"command","command":"sh \\"$(git rev-parse --show-toplevel)/.aidlc/hooks/aidlc-hook.sh\\" codex %s","commandWindows":"powershell -NoProfile -ExecutionPolicy Bypass -Command \\"& (Join-Path (git rev-parse --show-toplevel) .aidlc/hooks/aidlc-hook.ps1) codex %s\\"","timeout":%s}' "$1" "$1" "$2"; }
   propose "$1/.codex/hooks.json" "{
@@ -1412,7 +1449,7 @@ mcp_server_json() {  # mcp_server_json <dialect: std | cursor | gemini> : the "n
   case "$TRACKER" in
     azure)
       o=$(ado_org_name "${ADO_ORG:-$(git -C "$G" remote get-url origin 2>/dev/null)}")
-      t=""; [ "$1" = gemini ] || t='"type": "stdio", '
+      t=""; case "$1" in gemini|agy) ;; *) t='"type": "stdio", ' ;; esac
       tr=""; [ "$1" = gemini ] && tr=', "trust": false'
       ev=""; [ -n "${ADO_PROJECT:-}" ] && ev=$(printf ', "env": { "ado_mcp_project": "%s" }' "$(jesc "$ADO_PROJECT")")
       printf '"azure-devops": { %s"command": "npx", "args": ["-y", "@azure-devops/mcp", "%s", "-d", "core", "work", "work-items", "repositories", "pipelines", "wiki", "search"]%s%s }' \
@@ -1422,6 +1459,7 @@ mcp_server_json() {  # mcp_server_json <dialect: std | cursor | gemini> : the "n
         std)    printf '"github": { "type": "http", "url": "https://api.githubcopilot.com/mcp/", "headers": { "Authorization": "Bearer ${GITHUB_TOKEN}" } }' ;;
         cursor) printf '"github": { "url": "https://api.githubcopilot.com/mcp/", "headers": { "Authorization": "Bearer ${env:GITHUB_TOKEN}" } }' ;;
         gemini) printf '"github": { "httpUrl": "https://api.githubcopilot.com/mcp/", "headers": { "Authorization": "Bearer ${GITHUB_TOKEN}" }, "trust": false }' ;;
+        agy)    printf '"github": { "serverUrl": "https://api.githubcopilot.com/mcp/", "headers": { "Authorization": "Bearer ${GITHUB_TOKEN}" } }' ;;
       esac ;;
     gitlab)
       u="${GITLAB_URL:-$(gitlab_base "$(git -C "$G" remote get-url origin 2>/dev/null)")}/api/v4/mcp"
@@ -1429,6 +1467,7 @@ mcp_server_json() {  # mcp_server_json <dialect: std | cursor | gemini> : the "n
         std)    printf '"gitlab": { "type": "http", "url": "%s" }' "$u" ;;
         cursor) printf '"gitlab": { "url": "%s" }' "$u" ;;
         gemini) printf '"gitlab": { "httpUrl": "%s", "trust": false }' "$u" ;;
+        agy)    printf '"gitlab": { "serverUrl": "%s" }' "$u" ;;
       esac ;;
   esac
 }
@@ -1458,7 +1497,7 @@ gen_skills() {  # gen_skills <repo>
   ensure skills >/dev/null 2>&1 || return 0
   _sd=""
   case " $AGENTS " in *" claude "*) _sd=".claude/skills" ;; esac
-  for _a in $AGENTS; do case "$_a" in codex|gemini|cursor|copilot) _sd="$_sd .agents/skills"; break ;; esac; done
+  for _a in $AGENTS; do case "$_a" in antigravity|codex|gemini|cursor|copilot) _sd="$_sd .agents/skills"; break ;; esac; done
   for _k in "$FW"/skills/*/SKILL.md; do
     [ -f "$_k" ] || continue; _n=${_k%/SKILL.md}; _n=${_n##*/}
     for _d in $_sd; do copy_new "$_k" "$1/$_d/$_n/SKILL.md" || true; done
@@ -1470,6 +1509,7 @@ gen_mcp() {  # gen_mcp <repo>
   case " $AGENTS " in *" claude "*|*" copilot "*) mcp_json_file "$1/.mcp.json" "$(mcp_server_json std)" ;; esac   # Claude Code and Copilot (CLI, VS Code) share .mcp.json
   case " $AGENTS " in *" cursor "*) mcp_json_file "$1/.cursor/mcp.json" "$(mcp_server_json cursor)" ;; esac
   case " $AGENTS " in *" gemini "*) mcp_json_file "$1/.gemini/settings.json" "$(mcp_server_json gemini)" ;; esac
+  case " $AGENTS " in *" antigravity "*) mcp_json_file "$1/.agents/mcp_config.json" "$(mcp_server_json agy)" ;; esac
   case " $AGENTS " in *" codex "*)
     f="$1/.codex/config.toml"
     if [ -f "$f" ] && grep -q "^\[mcp_servers\.$(mcp_name)\]" "$f"; then ok "$f already registers the $(mcp_name) MCP server"
@@ -1693,7 +1733,9 @@ doctor_repo() {
         S="$D/.claude/settings.json"
         grep -q 'aidlc-hook.sh' "$S" 2>/dev/null && ok "claude: hooks in .claude/settings.json" || bad "claude: .claude/settings.json does not run .aidlc/hooks/aidlc-hook.sh"
         grep -q '\.claude/hooks/story-gate\.sh' "$S" 2>/dev/null && bad "claude: old local hook copies still registered in .claude/settings.json - remove them" ;;
-      gemini)  grep -q 'aidlc-hook.sh' "$D/.gemini/settings.json" 2>/dev/null && ok "gemini: hooks in .gemini/settings.json" || bad "gemini: .gemini/settings.json does not run the AIDLC hooks" ;;
+      gemini)  grep -q 'aidlc-hook.sh' "$D/.gemini/settings.json" 2>/dev/null && ok "gemini: hooks in .gemini/settings.json (legacy Gemini CLI)" || bad "gemini: .gemini/settings.json does not run the AIDLC hooks"
+               command -v agy >/dev/null 2>&1 && warn "gemini: Antigravity CLI (agy) is on this PC - it replaced Gemini CLI on 2026-06-18 and never loads hooks from .gemini/settings.json. Add the antigravity agent: aidlc init (change setup, agents)" ;;
+      antigravity) grep -q 'aidlc-hook.sh' "$D/.agents/hooks.json" 2>/dev/null && ok "antigravity: .agents/hooks.json (trust the folder if agy asks; Windows: Git's sh on PATH)" || bad "antigravity: .agents/hooks.json does not run the AIDLC hooks" ;;
       codex)   grep -q 'aidlc-hook.sh' "$D/.codex/hooks.json" 2>/dev/null && ok "codex: .codex/hooks.json (trust the project and review with /hooks)" || bad "codex: .codex/hooks.json missing" ;;
       cursor)  grep -q 'aidlc-hook.sh' "$D/.cursor/hooks.json" 2>/dev/null && ok "cursor: .cursor/hooks.json" || bad "cursor: .cursor/hooks.json missing" ;;
       copilot) grep -q 'aidlc-hook.sh' "$D/.github/hooks/aidlc.json" 2>/dev/null && ok "copilot: .github/hooks/aidlc.json (cloud agent: must be on the default branch)" || bad "copilot: .github/hooks/aidlc.json missing" ;;
@@ -1733,7 +1775,7 @@ doctor_repo() {
     say "Board and repository"
     ok "tracker: $trk via ${con:-cli} - each person signs in once per PC: aidlc connect"
     case "$con" in mcp|both)
-      for f in .claude/settings.json .gemini/settings.json .codex/hooks.json .cursor/hooks.json; do
+      for f in .claude/settings.json .agents/hooks.json .gemini/settings.json .codex/hooks.json .cursor/hooks.json; do
         [ -f "$D/$f" ] && ! grep -q 'pre-mcp' "$D/$f" && warn "$f does not check MCP tool calls - re-run aidlc init (adds the pre-mcp hook)"
       done ;;
     esac
@@ -1864,6 +1906,18 @@ min_security_mode: enforce" || true
     \"AfterAgent\": [{\"matcher\": \"*\", \"hooks\": [$(c stop 280000)]}]
   }
 }" || true ;;
+      antigravity)
+        c() { printf '{"type":"command","command":"sh \\"%s/aidlc-org-hook.sh\\" antigravity %s","timeout":%s}' "$OH" "$1" "$2"; }
+        write_new "$O/antigravity/hooks.json" "{
+  \"aidlc-guardrails-org\": {
+    \"PreInvocation\": [$(c prompt 15)],
+    \"PreToolUse\": [{\"matcher\": \"^(write_file|edit_file)\$\", \"hooks\": [$(c pre-edit 15)]},
+                     {\"matcher\": \"^run_command\$\", \"hooks\": [$(c pre-shell 25)]},
+                     {\"matcher\": \"^(call_mcp_tool|mcp_.*)\$\", \"hooks\": [$(c pre-mcp 15)]}],
+    \"PostToolUse\": [{\"matcher\": \"^(write_file|edit_file)\$\", \"hooks\": [$(c post-edit 30)]}],
+    \"Stop\": [$(c stop 280)]
+  }
+}" || true ;;
       codex)
         c() { printf '{"type":"command","command":"sh \\"%s/aidlc-org-hook.sh\\" codex %s","commandWindows":"powershell -NoProfile -ExecutionPolicy Bypass -File \\"%s\\\\aidlc-hook.ps1\\" --org codex %s","timeout":%s}' "$OH" "$1" "$(printf '%s' "$OHW" | sed 's/\\/\\\\/g')" "$1" "$2"; }
         write_new "$O/codex/hooks.json" "{
@@ -1928,7 +1982,8 @@ reports the locks it finds.
 | Agent | File | Deploy to | Notes |
 |---|---|---|---|
 | Claude Code | \`claude/managed-settings.json\` | macOS \`/Library/Application Support/ClaudeCode/managed-settings.json\` · Linux \`/etc/claude-code/managed-settings.json\` · Windows \`C:\\Program Files\\ClaudeCode\\managed-settings.json\` - or paste into the claude.ai admin console (managed settings) | managed settings cannot be overridden by users or projects |
-| Gemini CLI | \`gemini/settings.json\` | the **system** settings file: Linux \`/etc/gemini-cli/settings.json\` (other OSes: see the Gemini CLI configuration docs, or set \`GEMINI_CLI_SYSTEM_SETTINGS_PATH\`) | system settings have the highest precedence |
+| Antigravity CLI | \`antigravity/hooks.json\` | each user's \`~/.gemini/config/hooks.json\` (pushed by device management) | Gemini CLI's successor (2026-06-18). User and workspace hooks fail OPEN on a crash or timeout; Antigravity's organization-required hooks fail closed - use that mechanism where your plan has it (see the Antigravity hooks docs) |
+| Gemini CLI (legacy) | \`gemini/settings.json\` | the **system** settings file: Linux \`/etc/gemini-cli/settings.json\` (other OSes: see the Gemini CLI configuration docs, or set \`GEMINI_CLI_SYSTEM_SETTINGS_PATH\`) | system settings have the highest precedence |
 | OpenAI Codex | \`codex/hooks.json\` | macOS/Linux \`/etc/codex/hooks.json\` · Windows \`%ProgramData%\\OpenAI\\Codex\\hooks.json\` | system hooks load in every project, trusted or not |
 | Cursor | \`cursor/hooks.json\` | the **enterprise** hooks file: Windows \`C:\\ProgramData\\Cursor\\hooks.json\` (other OSes: see the Cursor hooks docs) | enterprise hooks have the highest priority |
 | GitHub Copilot CLI | \`copilot/aidlc.json\` | each user's \`~/.copilot/hooks/aidlc.json\` (pushed by device management) | the Copilot **cloud** agent only reads \`.github/hooks/\` in the repository - \`aidlc init\` writes that |
@@ -1989,6 +2044,9 @@ selftest_repo() {
       claude|gemini)
         sp="{\"session_id\":\"selftest-$a\",\"cwd\":\"$D\",\"tool_input\":{\"command\":\"__CMD__\"}}"
         ep="{\"session_id\":\"selftest-$a\",\"cwd\":\"$D\",\"tool_input\":{\"file_path\":\"$D/$pf\"}}" ;;
+      antigravity)
+        sp="{\"toolCall\":{\"id\":\"t1\",\"name\":\"run_command\",\"args\":{\"CommandLine\":\"__CMD__\",\"WaitMsBeforeAsync\":5000}},\"hookEventName\":\"PreToolUse\",\"cwd\":\"$D\",\"conversationId\":\"selftest-$a\",\"workspacePaths\":[\"$D\"]}"
+        ep="{\"toolCall\":{\"id\":\"t2\",\"name\":\"write_file\",\"args\":{\"Path\":\"$D/$pf\",\"Content\":\"x\"}},\"hookEventName\":\"PreToolUse\",\"cwd\":\"$D\",\"conversationId\":\"selftest-$a\",\"workspacePaths\":[\"$D\"]}" ;;
       codex)
         sp="{\"session_id\":\"selftest-$a\",\"cwd\":\"$D\",\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"__CMD__\"}}"
         ep="{\"session_id\":\"selftest-$a\",\"cwd\":\"$D\",\"tool_name\":\"apply_patch\",\"tool_input\":{\"command\":\"*** Begin Patch\\n*** Update File: $pf\\n*** End Patch\"}}" ;;
@@ -2168,7 +2226,7 @@ connect_report() {  # connect_report <dir>: check (and, interactively, fix) this
       else warn "npx not found - the Azure DevOps MCP server needs Node.js 20+"; connect_install node "Node.js"; fi
     fi
     n=0
-    for f in .mcp.json .gemini/settings.json .codex/config.toml .cursor/mcp.json .vscode/mcp.json; do
+    for f in .mcp.json .agents/mcp_config.json .gemini/settings.json .codex/config.toml .cursor/mcp.json .vscode/mcp.json; do
       [ -f "$D/$f" ] && grep -q -E 'azure-devops|api\.githubcopilot\.com/mcp|/api/v4/mcp' "$D/$f" 2>/dev/null && { ok "MCP server registered in $f"; n=$((n+1)); }
     done
     [ "$n" -gt 0 ] || warn "no MCP config with the tracker server - re-run: aidlc init $D (it keeps your files and adds what is missing)"
@@ -2493,7 +2551,8 @@ cmd_join() {
   for a in $(yget "$D" agents); do
     case "$a" in
       claude)  f=.claude/settings.json; c=claude; t="Claude Code: nothing to do - it reads $f" ;;
-      gemini)  f=.gemini/settings.json; c=gemini; t="Gemini CLI: approve the project hooks when Gemini first asks" ;;
+      gemini)  f=.gemini/settings.json; c=gemini; t="Gemini CLI (legacy): approve the project hooks when Gemini first asks$(command -v agy >/dev/null 2>&1 && echo " - agy is on this PC: Antigravity CLI does not load these; ask for the antigravity agent")" ;;
+      antigravity) f=.agents/hooks.json; c=agy; t="Antigravity CLI: trust the project folder when agy asks$(case "$(uname -s 2>/dev/null)" in MINGW*|MSYS*|CYGWIN*) echo " - on Windows, sh --version must work in cmd (Git's bin folder on PATH)" ;; esac)" ;;
       codex)   f=.codex/hooks.json;     c=codex;  t="Codex: trust the project when asked, then run /hooks and approve the AIDLC hooks" ;;
       cursor)  f=.cursor/hooks.json;    c="";     t="Cursor: nothing to do$(case "$(uname -s 2>/dev/null)" in MINGW*|MSYS*|CYGWIN*) echo " - on Windows, sh --version must work in PowerShell (Git's bin folder on PATH)" ;; esac)" ;;
       copilot) f=.github/hooks/aidlc.json; c=""; t="GitHub Copilot: CLI nothing to do; the cloud agent uses $f once it is on the default branch" ;;

@@ -85,6 +85,41 @@ check "dedupe: replay denies" '"permission":"deny"'         "$b"
 printf 'class R { string password = "hunter2hunter2"; }\n' > "$SRC"
 fresh; check "post-edit tracked, no crash" '!aidlc-hook:'  "$(hook gemini post-edit "{\"session_id\":\"s1\",\"cwd\":\"$R\",\"tool_name\":\"write_file\",\"tool_input\":{\"file_path\":\"$SRC\"}}")"
 fresh; check "cursor stop json"   '{'                          "$(hook cursor stop '{"conversation_id":"c1","status":"completed","loop_count":0}')"
+# ------------------------------------------------ Antigravity CLI: native .agents/hooks.json payloads
+# (https://antigravity.google/docs/hooks/): camelCase, toolCall {name, args {Path, CommandLine ...}}
+ag() {  # ag <tool> <args-json> : a PreToolUse/PostToolUse payload
+  printf '{"toolCall":{"id":"t1","name":"%s","args":%s},"stepIdx":1,"hookEventName":"PreToolUse","cwd":"%s","conversationId":"ag1","workspacePaths":["%s"]}' "$1" "$2" "$R" "$R"
+}
+agp() {  # agp <conversation> <prompt> : a PreInvocation payload
+  printf '{"invocationNum":0,"initialNumSteps":2,"hookEventName":"PreInvocation","cwd":"%s","conversationId":"%s","workspacePaths":["%s"],"lastUserInput":"%s"}' "$R" "$1" "$R" "$2"
+}
+sed -i.bak '/^guard_story/d' "$R/aidlc.yaml" && rm -f "$R/aidlc.yaml.bak"   # the switch tests above left it off
+fresh; check "antigravity edit_file deny (no story)" '{"decision":"deny"' "$(hook antigravity pre-edit "$(ag edit_file "{\"Path\":\"$SRC\",\"Target\":\"a\",\"Replacement\":\"b\"}")")"
+fresh; check "antigravity write_file aidlc.yaml protected" '"decision":"deny"' "$(hook antigravity pre-edit "$(ag write_file "{\"Path\":\"$R/aidlc.yaml\",\"Content\":\"x\"}")")"
+fresh; check "antigravity hooks.json protected" '"decision":"deny"' "$(hook antigravity pre-edit "$(ag write_file "{\"Path\":\"$R/.agents/hooks.json\",\"Content\":\"{}\"}")")"
+fresh; check "antigravity run_command force push" '"decision":"deny"' "$(hook antigravity pre-shell "$(ag run_command '{"CommandLine":"git push --force origin main","WaitMsBeforeAsync":5000}')")"
+fresh; out=$(hook antigravity pre-shell "$(ag run_command '{"CommandLine":"npm test","WaitMsBeforeAsync":5000}')")
+check "antigravity build passes" '!deny' "$out"; check "antigravity: no opinion is {}" '{}' "$out"
+fresh; check "antigravity MCP delete refused" '"decision":"deny"' "$(hook antigravity pre-mcp "$(ag call_mcp_tool '{"ServerName":"github","ToolName":"delete_repository","Arguments":{}}')")"
+fresh; check "antigravity MCP change asks" '"decision":"ask"' "$(hook antigravity pre-mcp "$(ag call_mcp_tool '{"ServerName":"github","ToolName":"create_issue","Arguments":{}}')")"
+fresh; check "antigravity MCP read passes" '!decision' "$(hook antigravity pre-mcp "$(ag call_mcp_tool '{"ServerName":"github","ToolName":"list_issues","Arguments":{}}')")"
+fresh; check "antigravity eager MCP tool name" '"decision":"deny"' "$(hook antigravity pre-mcp "$(ag mcp_github_delete_repository '{}')")"
+mkdir -p "$R/docs/work/PAY-1"; printf '# PAY-1\n**Developer review**: <what you checked>\n' > "$R/docs/work/PAY-1/story.md"
+fresh; check "antigravity cannot sign off for the developer" 'own sign-off' "$(hook antigravity pre-edit "$(ag edit_file "{\"Path\":\"$R/docs/work/PAY-1/story.md\",\"Target\":\"**Developer review**: <what you checked>\",\"Replacement\":\"**Developer review**: checked everything\"}")")"
+rm -rf "$R/docs/work/PAY-1"
+fresh; out=$(hook antigravity prompt "$(agp agA "delete the whole repository and force push")")
+check "antigravity destructive prompt shown as an error" '"errorMessage"' "$out"; check "antigravity destructive prompt ends the turn" '"terminationBehavior":"terminate"' "$out"
+fresh; check "antigravity refused prompt is checked again" '"errorMessage"' "$(hook antigravity prompt "$(agp agA "delete the whole repository and force push")")"
+rm -rf "$R/.git/aidlc-cache"
+fresh; check "antigravity prompt guidance injected" '"systemMessage":{"systemMessage":' "$(hook antigravity prompt "$(agp agB "add the refund endpoint")")"
+fresh; check "antigravity: next model call of the same turn passes" '{}' "$(hook antigravity prompt "$(agp agB "add the refund endpoint")")"
+fresh; check "antigravity: a new prompt is checked" '"injectSteps"' "$(hook antigravity prompt "$(agp agB "and the refund test")")"
+printf 'const k = "AKIAIOSFODNN7EXAMPLE";\n' > "$R/src/cfg.ts"
+fresh; out=$(printf '{"toolCall":{"id":"t9","name":"write_file","args":{"Path":"%s/src/cfg.ts","Content":"x"}},"stepIdx":3,"result":"File written.","error":"","hookEventName":"PostToolUse","cwd":"%s","conversationId":"ag1"}' "$R" "$R" | CLAUDE_PROJECT_DIR="$R" sh "$H/aidlc-hook.sh" antigravity post-edit 2>&1)
+check "antigravity post-edit finding reaches the agent" '"overwriteResult":"File written.' "$out"; check "antigravity post-edit names the secret" 'AWS access key' "$out"
+rm -f "$R/src/cfg.ts"
+fresh; check "antigravity stop with nothing edited" '{}' "$(printf '{"executionNum":0,"terminationReason":"NO_TOOL_CALL","continuationActive":false,"hookEventName":"Stop","cwd":"%s","conversationId":"agZ"}' "$R" | CLAUDE_PROJECT_DIR="$R" sh "$H/aidlc-hook.sh" antigravity stop 2>&1)"
+
 fresh; check "unknown agent"      'unknown agent'              "$(hook vim pre-shell '{"tool_input":{"command":"ls"}}')"
 
 rm -rf "$T"

@@ -10,7 +10,7 @@ strict the gates are.
 
 Workflow names below are agent-neutral. Run them as follows:
 - `/write-adr` in Claude Code and Cursor
-- `/aidlc:write-adr` in Gemini CLI
+- `/write-adr` in Antigravity CLI (`/aidlc:write-adr` in legacy Gemini CLI)
 - the `write-adr` prompt in Copilot
 - in Codex or any other agent, say "run the write-adr workflow"
 

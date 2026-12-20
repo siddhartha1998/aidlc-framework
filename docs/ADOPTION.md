@@ -21,7 +21,7 @@ goes through the flow. Code that already exists does not get back-filled.
 Clone this framework somewhere every developer can reach, pinned to a release tag:
 
 ```sh
-git clone --depth 1 --branch v0.8.0 --sparse https://github.com/siddhartha1998/aidlc-framework.git ~/.aidlc && git -C ~/.aidlc sparse-checkout set bin engine context stacks/common
+git clone --depth 1 --branch v0.9.0 --sparse https://github.com/siddhartha1998/aidlc-framework.git ~/.aidlc && git -C ~/.aidlc sparse-checkout set bin engine context stacks/common
 ```
 
 ## 2. New project (greenfield)
@@ -177,7 +177,8 @@ Read it for patterns, not individual lines:
 | Agent | One-time step per developer | Notes |
 |---|---|---|
 | **Claude Code** | none: `.claude/settings.json` is read on start | The reviewer subagents are in `.claude/agents/`. |
-| **Gemini CLI** | approve the project hooks when prompted | Gemini fingerprints project hooks, so any change to a hook command shows as a new, untrusted hook until approved. Use `/hooks panel` to see them. `AGENTS.md` is loaded through `context.fileName` in `.gemini/settings.json`. |
+| **Antigravity CLI** (`agy`) | trust the project folder if asked | Hooks in `.agents/hooks.json`, workflows as skills (`/<name>`), MCP in `.agents/mcp_config.json`. Replaced Gemini CLI on 2026-06-18 and never loads `.gemini/settings.json` hooks. On Windows hooks run through `cmd.exe`, so `sh` must be on `PATH`. A hook that crashes or times out lets the action through, so pre-commit and CI matter more here. |
+| **Gemini CLI** (legacy) | approve the project hooks when prompted | Gemini fingerprints project hooks, so any change to a hook command shows as a new, untrusted hook until approved. Use `/hooks panel` to see them. `AGENTS.md` is loaded through `context.fileName` in `.gemini/settings.json`. |
 | **OpenAI Codex** | **trust the project**, then review and trust the hooks with `/hooks` | Project hooks in `.codex/hooks.json` load only in trusted projects, and are re-trusted whenever their hash changes. Edits arrive as `apply_patch`; the dispatcher checks every file in the patch. Codex has no "ask", so anything that needs approval is refused, with instructions to run it yourself. |
 | **Cursor** | none | Cursor also loads Claude Code hooks from `.claude/settings.json` (*Include third-party plugins, skills and other configs*, on by default). If both Claude and Cursor are selected, the dispatcher dedupes the double invocation. On Windows, Cursor runs hooks through PowerShell, so `sh` must be on `PATH`. |
 | **GitHub Copilot** | none for the CLI | The cloud agent uses `.github/hooks/aidlc.json` **only from the default branch**, so merge it there first. The cloud agent turns "ask" into "deny". The prompt hook cannot block or add context in Copilot, so the intent guard does not run there; CI still binds. The Copilot CLI also reads `.claude/settings.json`, and dedupe handles that. |
@@ -204,7 +205,8 @@ sh ~/.aidlc/bin/aidlc policy ./org-policy --agents claude,codex,cursor \
 |---|---|---|
 | `imark-aidlc/policy.yaml` | `/etc/imark-aidlc/policy.yaml` · Windows `C:\ProgramData\imark-aidlc\policy.yaml` | **The lock.** Every engine reads it on every check, whichever agent calls and whatever `aidlc.yaml` says: `locked_guards` stay on, and `gate_mode`/`security_mode` are raised to their minimum. |
 | `claude/managed-settings.json` | Claude Code managed settings | org hooks + deny rules (read `.env`, force push, `--no-verify`, …) |
-| `gemini/settings.json` | Gemini CLI **system** settings | org hooks |
+| `antigravity/hooks.json` | each user's `~/.gemini/config/hooks.json` | org hooks (user-level: they fail open; Antigravity's organization-required hooks fail closed) |
+| `gemini/settings.json` | Gemini CLI **system** settings (legacy) | org hooks |
 | `codex/hooks.json` | `/etc/codex/hooks.json` · `%ProgramData%\OpenAI\Codex\hooks.json` | org hooks (load in every project, trusted or not) |
 | `cursor/hooks.json` | Cursor **enterprise** hooks | org hooks |
 | `copilot/aidlc.json` | each user's `~/.copilot/hooks/` | org hooks for the Copilot CLI |
