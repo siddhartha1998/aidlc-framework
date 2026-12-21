@@ -20,9 +20,10 @@ or run `/raise-bug` with the person. Read `memory_file`: this may be a known tra
 
 ## Step 2 — Reproduce
 
-Reproduce it before touching code: run the steps, or write a failing automated test that
-exhibits the observed behaviour. **A failing test is the best reproduction** — it becomes the
-regression test. Record the attempt in the bug's **Investigation log**.
+Reproduce it before touching code: run the steps, run the existing tests, or run the failing test
+QA wrote for this bug if there is one. Do not write code or tests yet: the developer's regression
+test is part of the fix, so it is planned and approved with it (step 5). Record the attempt in the
+bug's **Investigation log**.
 
 If you cannot reproduce it, say so and say what you tried. Do not fix what you cannot see;
 propose what extra information would help (logs, data, environment, exact version).
@@ -30,12 +31,13 @@ propose what extra information would help (logs, data, environment, exact versio
 ## Step 3 — Hypothesise and test, one at a time
 
 For each hypothesis: state it, state what evidence would confirm or kill it, gather that
-evidence (read the code path, add a log line, run a narrower test, check the data), and record
+evidence (read the code path, read the logs, run a narrower existing test, use the debugger, check
+the data), and record
 the result in the Investigation log — including the dead ends. The next person learns more from
 what was ruled out than from the answer.
 
-Do not change production code while still hypothesising, beyond temporary diagnostics you then
-remove.
+Do not change code or tests while still hypothesising: with `plan_gate` on, edits wait for the
+approved plan.
 
 ## Step 4 — Prove the root cause
 
@@ -48,7 +50,11 @@ Ask: where else does this cause apply? The same mistake is often in sibling code
 
 ## Step 5 — Fix it
 
-1. The regression test from step 2 fails.
+0. **Plan the fix first.** With the root cause proven, run `/plan-change`: the fix options
+   (where to fix, at what cost), the chosen one, the files (the regression test file included) and
+   the regression test. The developer approves it (`approve plan`); with `plan_gate` on, code and
+   tests are refused until then, and allowed only in the files the plan lists.
+1. Write the regression test (or adopt QA's) and watch it fail.
 2. Make the smallest fix at the cause, not at the symptom's location.
 3. The test passes. **Revert the fix and confirm it fails again**, then restore — a test that
    passes either way is not covering this bug.

@@ -106,7 +106,7 @@ Full contract: [docs/SDLC-PHASES.md](docs/SDLC-PHASES.md).
 | 1 | Requirements | BA | `import-sources`, `write-brd`, `write-prd`, `review-artifact` | BRD + PRD verdict READY; `trace-check --plan` clean |
 | 2 | Design | Architect | `write-design`, `review-design`, `tech-stack-decision`, `write-adr`, `threat-model` | design READY; ADRs accepted; threat model for high-risk scope (CI design check) |
 | 3 | Backlog & Plan | BA, PM, QA | `refine-backlog`, `write-story`, `test-plan`, `sprint-plan` | Definition of Ready |
-| 4 | Build | Developer | `start-work`, `implement`, `review-code`, `debug`, `explain-change`, `document-change`, `story-complete`, `fix-build` | every AC met, developer review written |
+| 4 | Build | Developer | `start-work`, `plan-change`, `implement`, `review-code`, `debug`, `explain-change`, `document-change`, `story-complete`, `fix-build` | plan approved before code; every AC met, developer review written |
 | 5 | Test | QA | `test-plan`, `automate-tests`, `trace-check`, `raise-bug`, `qa-signoff` | sign-off PASS |
 | 6 | Review & Merge | Dev + reviewer | `create-pr`, reviewer agents, `fix-build` | CI green (incl. coverage, design check, AI review), human approval |
 | 7 | Release | Ops | `release-plan`, `go-live-check` | go-live GO, signed |
@@ -129,8 +129,9 @@ this table. Commands are named differently per agent:
 | D. Git + CI | pre-commit, commit-msg, CI pipeline, branch policy | everyone | pre-commit yes (`--no-verify`, which the agent is denied); **CI no** |
 
 Process gates bind **the agent only**. These are "no acceptance criteria, no generated code",
-"no code before the story is reviewed READY" (the ready gate) and "document the feature before
-the turn ends". A developer typing code by hand is held only
+"no code before the story is reviewed READY" (the ready gate), "no code before the developer
+approves the implementation plan, and then only in the files it names" (the plan gate) and
+"document the feature before the turn ends". A developer typing code by hand is held only
 to the code and security standards. Those bind everyone, at four fixed points:
 - after each agent edit
 - at the end of the agent's turn

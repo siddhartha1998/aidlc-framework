@@ -191,6 +191,32 @@ Resolved $STORY from $SRC.
 $HOWTO"
 fi
 
+# ---------------------------------------------------------------- plan gate (plan_gate)
+# The description says WHAT; the implementation plan says HOW, and the person approved it before a
+# line of it was written. Only then, and only in the files it lists. Logic: plan-gate.sh.
+plan_check() {
+  [ -f "$HOOKDIR/plan-gate.sh" ] || exit 0
+  . "$HOOKDIR/plan-gate.sh"
+  plan_applies "$DESC_KIND" || exit 0
+  # QA's test code is not the developer's change: QA writes tests from the acceptance criteria or a
+  # bug's reproduction steps at any time, before or after the plan, and the plan does not list them.
+  # A developer's code AND unit tests are the change itself: they wait for the approved plan, so the
+  # developer sees what the agent will do before it does it. No role chosen counts as dev.
+  aidlc_role_kind "$FILE" "$SERVICE_ROOT"
+  if [ "$AIDLC_KIND" = test ]; then aidlc_role "$SERVICE_ROOT"; [ "$AIDLC_ROLE" = qa ] && exit 0; fi
+  plan_status "$ROOT" "$STORY"
+  if [ "$PLAN_STATE" != approved ]; then
+    plan_message "$STORY"
+    aidlc_process_deny "$PLAN_MSG" "$AIDLC_PLAN_MODE"
+  fi
+  plan_covers "$PLAN" "$FILE" "$SERVICE_ROOT" "$ROOT" && exit 0
+  aidlc_process_deny "Blocked by the plan gate: ${FILE#"$SERVICE_ROOT"/} is not in the approved plan for $STORY.
+Section 4 of $PLAN lists the files this change may touch, and the person approved that list.
+
+If the file is genuinely needed: stop, add it to section 4 with the reason, tell the person what
+changed in the plan and why, and ask them to approve it again:  approve plan" "$AIDLC_PLAN_MODE"
+}
+
 # ---------------------------------------------------------------- content requirements
 if [ "$DESC_KIND" = bug ]; then
   # A bug owes a SYMPTOM, not criteria. Section 2 of the bug template is the observed
@@ -216,7 +242,7 @@ you owe afterwards would have nothing to be the root cause of.
 
 Fill in what happens, where, and the steps to reproduce it. Then investigate."
   fi
-  exit 0
+  plan_check
 fi
 
 # ---------------------------------------------------------------- Research: the question
@@ -280,4 +306,4 @@ How to proceed:
   fi
 fi
 
-exit 0
+plan_check

@@ -1,7 +1,7 @@
 ---
 description: Start a work item — establish its type and id, create the correctly named branch from the remote default, and make sure its description exists before any code is written.
 role: dev
-next: implement debug
+next: plan-change implement debug
 phase: 4
 argument-hint: "<work-item id> [title]"
 ---
@@ -102,7 +102,7 @@ State: the branch created, the issue type and what it requires, the description 
 criteria you will build against.
 
 ```
-Next: /implement - branch and description are ready
+Next: /plan-change - branch and description are ready; plan before code
 Next: /debug - branch and bug description are ready
 Next: read the draft description - nothing is built until you have
 ```

@@ -37,6 +37,8 @@ aidlc_defaults() {
   # Enforcement add-ons. A key missing from an older aidlc.yaml leaves the add-on OFF: switching
   # a new gate on is a decision for the project (aidlc.yaml, then aidlc sync), never a side effect.
   AIDLC_READY_GATE="off"                               # on: code only for a story reviewed READY
+  # The plan gate is the exception: missing = observe, which only logs (plan-gate.sh).
+  AIDLC_PLAN_MODE="observe"                            # off | observe | warn | enforce: an approved plan before code
   AIDLC_HIGH_RISK=""                                   # high_risk_paths globs
   AIDLC_DESIGN_MODE="off"                              # off | warn | enforce (CI: ADR/threat model)
   AIDLC_WORK_ITEM_MODE="off"                           # off | warn | enforce (CI: PR tied to a work item, signed off)
@@ -87,6 +89,10 @@ aidlc_apply_policy() {  # raise modes to the machine minimum (built-ins only)
   case "$AIDLC_MIN_GATE" in
     enforce) AIDLC_GATE_MODE=enforce ;;
     warn)    [ "$AIDLC_GATE_MODE" = observe ] && AIDLC_GATE_MODE=warn ;;
+  esac
+  case "$AIDLC_MIN_GATE:$AIDLC_PLAN_MODE" in   # the plan gate is a process gate too (unless switched off)
+    enforce:observe|enforce:warn) AIDLC_PLAN_MODE=enforce ;;
+    warn:observe) AIDLC_PLAN_MODE=warn ;;
   esac
   [ "$AIDLC_MIN_SEC" = enforce ] && AIDLC_SECURITY_MODE=enforce
   return 0
@@ -177,6 +183,7 @@ aidlc_load() {  # aidlc_load <start-dir>
 
   _c p1_min_acs;          [ -n "$v" ] && AIDLC_P1_MIN_ACS="$v"
   _c ready_gate;          case "$v" in on|off) AIDLC_READY_GATE="$v" ;; esac
+  _c plan_gate;           case "$v" in off|observe|warn|enforce) AIDLC_PLAN_MODE="$v" ;; esac
   _c high_risk_paths;     AIDLC_HIGH_RISK="$v"
   _c design_mode;         case "$v" in off|warn|enforce) AIDLC_DESIGN_MODE="$v" ;; esac
   _c work_item_mode;      case "$v" in off|warn|enforce) AIDLC_WORK_ITEM_MODE="$v" ;; esac
@@ -395,9 +402,9 @@ aidlc_audit() {
 
 _aidlc_json() { printf '%s' "$1" | tr '\\' '/' | tr -d '"' | awk '{ if (NR>1) printf "\\n"; printf "%s", $0 }'; }
 
-# A PROCESS gate refusing a PreToolUse action, honouring gate_mode.
-aidlc_process_deny() {  # aidlc_process_deny <message>
-  case "$AIDLC_GATE_MODE" in
+# A PROCESS gate refusing a PreToolUse action, honouring gate_mode (or the mode given: plan_gate).
+aidlc_process_deny() {  # aidlc_process_deny <message> [mode]
+  case "${2:-$AIDLC_GATE_MODE}" in
     observe) aidlc_audit "would-deny: $(printf '%s' "$1" | head -1)"; exit 0 ;;
     warn)    printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"%s"}}\n' \
                "$(_aidlc_json "[aidlc warn mode - this project is adopting the gates; approve to proceed]
@@ -428,7 +435,7 @@ aidlc_export() {
     AIDLC_TRACE_TEST_GLOBS AIDLC_BUILD_CMD AIDLC_TEST_CMD AIDLC_E2E_CMD \
     AIDLC_PLANNING_DIR AIDLC_ADR_DIR AIDLC_RELEASE_DIR AIDLC_INCIDENT_DIR AIDLC_MEMORY_FILE AIDLC_CODEMAP_FILE AIDLC_CONTEXT_MODE \
     AIDLC_ADO_ORG AIDLC_ADO_PROJECT AIDLC_DEFAULT_BRANCH AIDLC_PROJECT_NAME AIDLC_STACKS AIDLC_AGENTS \
-    AIDLC_CI_PROVIDER AIDLC_P1_MIN_ACS AIDLC_READY_GATE AIDLC_HIGH_RISK AIDLC_DESIGN_MODE AIDLC_WORK_ITEM_MODE AIDLC_COVERAGE_MODE AIDLC_COVERAGE_MIN AIDLC_AI_REVIEW AIDLC_AI_REVIEW_AGENT AIDLC_ROLE_MODE AIDLC_ARCHITECTS AIDLC_MACHINE_LOCKS AIDLC_MIN_GATE AIDLC_MIN_SEC AIDLC_POLICY_FOUND
+    AIDLC_CI_PROVIDER AIDLC_P1_MIN_ACS AIDLC_READY_GATE AIDLC_PLAN_MODE AIDLC_HIGH_RISK AIDLC_DESIGN_MODE AIDLC_WORK_ITEM_MODE AIDLC_COVERAGE_MODE AIDLC_COVERAGE_MIN AIDLC_AI_REVIEW AIDLC_AI_REVIEW_AGENT AIDLC_ROLE_MODE AIDLC_ARCHITECTS AIDLC_MACHINE_LOCKS AIDLC_MIN_GATE AIDLC_MIN_SEC AIDLC_POLICY_FOUND
   for _g in $AIDLC_GUARDS; do export "AIDLC_G_$_g"; done
 }
 

@@ -3,6 +3,59 @@
 All notable changes to imark-aidlc. Versions follow [semver](https://semver.org): a project
 bumps its pinned version deliberately with `aidlc sync`.
 
+## 0.10.0 — the implementation-plan gate: the developer approves the plan before any code
+
+Until now the agent went straight from acceptance criteria to code, and the developer first saw
+the approach in the diff, after the work was done. Now the agent proposes the plan, the developer
+shapes and approves it, and only then is code written: the developer knows what will change
+before it changes, and the best solution is chosen on purpose.
+
+- **New `/plan-change` workflow** (dev, phase 4). Before any code, the agent weighs **at least two
+  genuinely different approaches**, writing out each one's performance (cost per call, queries,
+  I/O), scalability (10x data, users, concurrency) and maintainability. It chooses one, says what
+  the choice trades away, and writes `<work_dir>/<ID>/plan.md` from the new `plan-template.md`:
+  goal and scope, options, the chosen approach, **files to change**, tests, risks and rollback. The
+  developer refines it in chat.
+- **The person approves; the agent cannot.** The developer types `approve plan` (or `approve the
+  plan`, `plan approved`) in the agent's chat. The prompt hook, which runs for the person's own
+  prompt and never for anything the agent writes, does the rest:
+  - it checks the plan is complete;
+  - it stamps **Plan approved by** (git name, email, time) and **Plan fingerprint** (a hash of the
+    plan's content) into `plan.md`;
+  - it records the approval in `.git/aidlc-plans/<ID>`, which no agent can write.
+
+  An agent edit that writes either approval line is refused in every agent, as the developer
+  sign-off already was.
+- **The plan gate** (`plan_gate: off | observe | warn | enforce`), in the story gate, so it covers
+  edits and shell writes in every agent:
+  - no code for a story, task, sub-task or bug until its plan is approved;
+  - after approval, code only in the files section 4 lists (named files, folders ending in `/`, or
+    globs);
+  - **any change to the plan withdraws the approval**, because the fingerprint no longer matches,
+    so a plan that grows a file or changes approach goes back to the developer;
+  - a plan approved on another PC, or with approval lines not written by the prompt, is approved
+    again on this one.
+
+  The developer's unit tests wait for the plan like the code; test code written by QA
+  (`aidlc role qa`) does not, and is never limited to the plan's files. Improvements, research spikes and dated `.aaid-story` exemptions need no plan. With
+  roles on, only a developer or architect approves.
+- **Every prompt says where the plan stands** (none, draft and what is missing, changed since
+  approval, or approved by whom), and the next step offered is `/plan-change` until it is
+  approved. `/start-work`, `/implement` and `/debug` follow the new order.
+- **CI** (`work-item-check.sh`, step 5): a pull request that changes code needs an approved plan
+  whose fingerprint still matches. This is a problem with `plan_gate: enforce`, and a note
+  otherwise.
+- **init** asks for the plan gate right after the process gate mode and defaults to that answer
+  (new project: `enforce`; existing project: `observe`). `doctor` reports it, and the CODE
+  standard's guardrail table lists it.
+- **Existing projects:** a missing `plan_gate` key means `observe`. The agent is reminded to plan
+  first, and `.git/aidlc-audit.log` gets a `would-deny` line, but nothing is blocked. Run
+  `aidlc sync` for the engine, re-run `aidlc init` to add the `/plan-change` command and
+  `plan-template.md` (it never overwrites a file), then set `plan_gate: warn` and later
+  `enforce` by PR. With `work_item_mode` on in CI, the plan check comes with `aidlc sync`.
+- The Claude Code adapter now shows the person a hook's note (such as "Plan approved") together
+  with the context it gives the agent.
+
 ## 0.9.0 — Antigravity CLI support; security check fixed
 
 ### Antigravity CLI support (Gemini CLI's successor)

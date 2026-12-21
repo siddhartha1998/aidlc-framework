@@ -31,6 +31,7 @@ Loader: `.aidlc/hooks/aidlc-config.sh` (`aidlc_load`). Variables are exported as
 | `context_mode` | `compact` · `full` | `compact` | aidlc-hook (prompts) | Token economy. `compact`: the prompt guidance (issue gate, role, next steps) is given in full once per session, then only its headline lines while it is unchanged, and in full again when it changes, on every 8th repeat and in a new session. Paths inside the project are relative. `full`: in full on every prompt. The hard gates do not depend on it. |
 | `architects` | git emails | the email of whoever ran `aidlc init` | the same | Who may take the architect role. Add people by PR. |
 | `ready_gate` | `on` · `off` | `off` when missing (`init` writes `on` with the BA process) | story-gate | Code only for a story whose **Readiness** row is `ready`, which `/review-artifact` sets only on a READY verdict. Honours `gate_mode`. |
+| `plan_gate` | `off` · `observe` · `warn` · `enforce` | `observe` when missing (`init` writes the `gate_mode` answer: `enforce` new, `observe` existing) | story-gate, prompt-gate, aidlc-hook (prompts), work-item-check, CI | The **implementation-plan gate**. Before writing code for a story, task, sub-task or bug, the agent writes `<work_dir>/<ID>/plan.md` (`/plan-change`): at least two options, each with its performance and scalability, the chosen approach, the files to change and the tests. The developer refines it in chat and approves it by typing `approve plan`. The prompt hook (never the agent) stamps **Plan approved by** and **Plan fingerprint** into the plan and records the approval in `.git/aidlc-plans/<ID>`. Code edits are refused until then, and afterwards are allowed only in the files section 4 lists. Any change to the plan withdraws the approval. CI checks that a pull request with code has an approved plan, unchanged since approval (a problem in `enforce`, a note otherwise). Needs `guard_story`. A developer's code and unit tests both wait for the plan. Test code written by QA (`aidlc role qa`) is not part of the plan and is allowed at any time. Research spikes, improvements and dated `.aaid-story` exemptions need no plan. Only a developer or architect approves when `role_mode` is on. |
 | `work_item_mode` | `off` · `warn` · `enforce` | `off` when missing (`init`: `enforce` new, `warn` existing) | work-item-check, CI | Every PR: the branch is `<type>/<ID>-<slug>` (improvements such as `chore/` may omit the id; `main`, `develop`, `release/*` and dependency bots are not checked); its story or bug exists, a story with written acceptance criteria; every commit follows the commit standard; and when code changed, **Developer review** and **Reviewed by** in the Implementation record are filled in. The agent is refused writing those two fields. Stories in a separate planning repo: check it out next to the service repo in CI, or only the branch and commits are checked. |
 | `design_mode` | `off` · `warn` · `enforce` | `off` when missing (`init`: `enforce` new, `warn` existing) | design-check, CI | A PR touching `high_risk_paths` must add an ADR or threat model, or name an existing ADR (`ADR-0007`) in a commit message or the branch's story, or have `threat-model.md` in the story folder. |
 | `coverage_mode` | `off` · `warn` · `enforce` | `off` when missing (`init`: `enforce` new, `warn` existing) | coverage-check, CI | Line coverage summed over every Cobertura, LCOV, JaCoCo and Go report the tests wrote. `enforce` also fails when no report exists. |
@@ -39,7 +40,10 @@ Loader: `.aidlc/hooks/aidlc-config.sh` (`aidlc_load`). Variables are exported as
 | `ai_review_agent` | `claude` · `codex` · `gemini` | `claude` | ai-review | The CLI the CI job installs and runs read-only (no shell, edits or web). |
 
 New add-ons are **off when their key is missing**, so `aidlc sync` never switches a new gate on in
-an existing project. Add the keys to `aidlc.yaml` (by PR) to adopt them.
+an existing project. Add the keys to `aidlc.yaml` (by PR) to adopt them. The one exception is
+`plan_gate`, which is `observe` when missing: an existing project gets the plan reminder in the
+agent's prompt and a `would-deny` line in `.git/aidlc-audit.log`, and nothing is blocked until the
+project raises it to `warn` or `enforce`.
 
 ## 2. Project identity
 
@@ -228,7 +232,7 @@ BLOCK@@*.cs@@@@LegacyCrypto\.@@Use the platform crypto service
 ## 11. A complete example
 
 ```yaml
-# aidlc.yaml - written by aidlc init 0.9.0. The agent cannot edit this file; change it by PR.
+# aidlc.yaml - written by aidlc init 0.10.0. The agent cannot edit this file; change it by PR.
 project_name: fewa-gateway
 stacks: dotnet node
 agents: claude codex cursor
@@ -241,6 +245,7 @@ gate_mode: observe
 security_mode: enforce
 trace_mode: warn
 ready_gate: on
+plan_gate: observe
 work_item_mode: warn
 design_mode: warn
 coverage_mode: warn

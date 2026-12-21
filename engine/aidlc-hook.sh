@@ -100,12 +100,13 @@ eval "$(printf '%s' "$RAW" | awk -v ev="$EVENT" '
       } else files = first(src, "file_path filePath path absolute_path target_file Path")
       gsub(/\\/, "/", files)
     }
-    # The sign-off of the developer (story/bug Implementation record) belongs to the person, never
-    # to the agent: SIGNL = each filled-in "Developer review" / "Reviewed by" line this edit WRITES
-    # that its old text did not already hold (an edit around an existing sign-off passes).
+    # The sign-off of the developer (story/bug Implementation record) and the approval of an
+    # implementation plan belong to the person, never to the agent: SIGNL = each filled-in
+    # "Developer review" / "Reviewed by" / "Plan approved by" / "Plan fingerprint" line this edit
+    # WRITES that its old text did not already hold (an edit around an existing one passes).
     # (No apostrophes in this awk program: it is single-quoted.)
     signl = ""
-    if (ev == "pre-edit" && raw ~ /Developer review|Reviewed by/) {
+    if (ev == "pre-edit" && raw ~ /Developer review|Reviewed by|Plan approved by|Plan fingerprint/) {
       nt = ""; ot = ""
       if (tool == "apply_patch" || getv(src, "command") ~ /^\*\*\* Begin Patch/) {
         n = split(getv(src, "command"), L, "\n")
@@ -120,7 +121,7 @@ eval "$(printf '%s' "$RAW" | awk -v ev="$EVENT" '
       n = split(nt, L, "\n")
       for (i = 1; i <= n; i++) {
         l = L[i]; sub(/\r$/, "", l)
-        if (l ~ /\*\*(Developer review|Reviewed by)\*\*:[ \t]*[^ \t<]/ && index(ot, l) == 0) signl = signl (signl == "" ? "" : "\n") l
+        if (l ~ /\*\*(Developer review|Reviewed by|Plan approved by|Plan fingerprint)\*\*:[ \t]*[^ \t<]/ && index(ot, l) == 0) signl = signl (signl == "" ? "" : "\n") l
       }
     }
     print "SIGNL=" sq(signl)
@@ -320,6 +321,20 @@ $AIDLC_ROLE_NOTE}"
   else append CTX "$_m (warn mode: say this to the person before you start)"; fi
 }
 
+plan_approval() {  # the person approves the implementation plan: a prompt that starts "approve plan"
+  _w=$PROMPT
+  while :; do case "$_w" in [[:space:]]*) _w=${_w#?} ;; *) break ;; esac; done
+  case "$_w" in [AaPp/]*) ;; *) return 0 ;; esac      # most prompts: no process started
+  _w=$(printf '%s' "$_w" | cut -c1-24 | tr 'A-Z' 'a-z')
+  case "$_w" in
+    "approve plan"|"approve plan"[!a-z]*|"approve the plan"|"approve the plan"[!a-z]*|"plan approved"|"plan approved"[!a-z]*|/approve-plan*) ;;
+    *) return 0 ;;
+  esac
+  # The prompt is the one thing only the person writes: plan-gate.sh stamps and records it.
+  [ -f "$HOOKDIR/plan-gate.sh" ] && collect "$(sh "$HOOKDIR/plan-gate.sh" --approve < /dev/null 2>/dev/null)"
+  return 0
+}
+
 next_prompt() {  # a workflow ran: the commands its front matter lists under next:, for this role
   [ -n "$WFN" ] || return 0
   aidlc_wf_field "$PROJECT/.aidlc/workflows/$WFN.md" next; _nx=$_v
@@ -365,6 +380,7 @@ dispatch() {
     prompt)
       canon_for ""
       [ "$DESTR" = 1 ] && aidlc_guard_on guard_intent && run intent-guard.sh "$CANON"
+      [ -z "$BLOCK" ] && aidlc_guard_on guard_story && plan_approval
       prompt_workflow
       [ -z "$BLOCK" ] && [ "$AIDLC_ROLE_MODE" != off ] && role_prompt
       [ -z "$BLOCK" ] && aidlc_guard_on guard_prompt_context && prompt_context
@@ -381,7 +397,12 @@ dispatch() {
           [ $_held = yes ] || _left=yes
         done; IFS=$_ifs
         if [ -n "$_left" ]; then
-          DENY="[aidlc] The Developer review and Reviewed by fields are the developer's own sign-off: what THEY checked in the diff. CI fails a pull request without them, so an agent writing them would make that check meaningless. Leave the fields as they are and tell the person they are theirs to fill in (/explain-change walks them through the diff)."
+          case "$SIGNL" in
+            *"**Plan approved by**"*|*"**Plan fingerprint**"*)
+              DENY="[aidlc] Plan approved by and Plan fingerprint are written only by the person typing approve plan in this chat. The approval is theirs, and the plan gate trusts nothing else. Leave both lines empty: show the person the plan and ask them to approve it." ;;
+            *)
+          DENY="[aidlc] The Developer review and Reviewed by fields are the developer's own sign-off: what THEY checked in the diff. CI fails a pull request without them, so an agent writing them would make that check meaningless. Leave the fields as they are and tell the person they are theirs to fill in (/explain-change walks them through the diff)." ;;
+          esac
           aidlc_audit "deny-signoff: $(printf '%s' "$SIGNL" | head -1 | cut -c1-80)"; return 0
         fi
       fi

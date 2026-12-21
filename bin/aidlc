@@ -421,7 +421,7 @@ templates_for() {
   { [ "$PROC_BA" = on ] || [ "$PROC_DEV" = on ]; } && t="$t story-template bug-template research-template"
   [ "$PROC_BA" = on ]  && t="$t brd-template prd-template"
   [ "$PROC_QA" = on ]  && t="$t test-plan-template bug-template"
-  [ "$PROC_DEV" = on ] && t="$t feature-doc-template"
+  [ "$PROC_DEV" = on ] && t="$t feature-doc-template plan-template"
   [ "${PROC_ARCH:-off}" = on ] && t="$t adr-template threat-model-template design-template"
   [ "$PROC_PM" = on ]  && t="$t sprint-template"
   [ "$PROC_OPS" = on ] && t="$t release-template incident-template"
@@ -685,6 +685,12 @@ cmd_init() {
   ask_yn G_SEC "Security check after every agent edit?" "$(pyn guard_security_edit yes)" "Secrets, keys, weak crypto, injection patterns - caught the moment the agent writes them."
   ask_yn G_QUAL "Code + security standard at the end of the agent's turn?" "$(pyn guard_quality yes)" "Formatter, linter and security check on what the agent touched, before it says it is done."
   ask_choice GATE "Process gate mode: observe (log only), warn (ask), enforce (refuse)" "$(pv gate_mode "$([ "$MODE" = existing ] && echo observe || echo enforce)")" observe warn enforce
+  G_PLAN=off
+  if [ "$G_STORY" = on ]; then
+    note "Plan gate: before any code the agent writes <ID>/plan.md (options weighed for performance and"
+    note "scalability, the chosen approach, files, tests); the developer refines it and types 'approve plan'."
+    ask_choice G_PLAN "Plan gate: off, observe (log only), warn (ask) or enforce (refuse)" "$(pv plan_gate "$GATE" "$PC")" off observe warn enforce
+  fi
   note "Roles: each person chooses one at aidlc join. architect = everything; dev = all but architecture"
   note "decisions; qa = test code + documents; ops = CI/CD + deployment files + documents;"
   note "ba, pm = documents only. You become the architect."
@@ -744,7 +750,7 @@ cmd_init() {
   say "  guardrails  destructive=$G_DESTRUCTIVE intent=$G_INTENT story=$G_STORY prompt=$G_PCTX doc=$G_DOC security=$G_SEC quality=$G_QUAL gate_mode=$GATE"
   say "  standards   git=$STD_GIT code=$STD_CODE security=$STD_SEC pre-commit=$H_PRE ci=$CI trace=$TRACE"
   say "  roles       role_mode=$ROLES$([ "$ROLES" != off ] && [ "$PRIOR" = no ] && echo " - architect: ${ME:-nobody (git user.email not set)}")"
-  say "  enforcement ready_gate=$G_READY design=$DESIGN coverage=$COV_MODE$([ "$COV_MODE" != off ] && echo " (>= $COV_MIN%)") ai_review=$AIREV$([ "$AIREV" != off ] && echo " ($AIREV_AGENT)")"
+  say "  enforcement ready_gate=$G_READY plan_gate=${G_PLAN:-off} design=$DESIGN coverage=$COV_MODE$([ "$COV_MODE" != off ] && echo " (>= $COV_MIN%)") ai_review=$AIREV$([ "$AIREV" != off ] && echo " ($AIREV_AGENT)")"
   if can_ask; then ask_yn GO "Generate these files now?" yes; [ "$GO" = on ] || { say "Nothing written."; rm -rf "$TMPD"; return 0; }; fi
 
   say ""; say "Writing (nothing is committed or pushed):"
@@ -852,11 +858,14 @@ security_mode: enforce
 trace_mode: $TRACE
 
 # Enforcement add-ons. ready_gate: code only for a story reviewed READY (on | off).
+# plan_gate (off | observe | warn | enforce): before code, the agent writes <ID>/plan.md and the
+# developer approves it by typing 'approve plan'; code then only in the files the plan lists.
 # In CI (off | warn | enforce): work_item_mode - each PR traces to a work item with criteria, its
 # commits name it, and the developer signed the review off; design_mode - high_risk_paths changes
 # need an ADR or threat model;
 # coverage_mode - line coverage >= coverage_min; ai_review - headless AI review, BLOCKER fails.
 ready_gate: $G_READY
+plan_gate: $([ "$KIND" = planning ] && echo off || echo "${G_PLAN:-off}")
 design_mode: $([ "$KIND" = planning ] && echo off || echo "$DESIGN")
 work_item_mode: $([ "$KIND" = planning ] && echo off || echo "$WORKITEM")
 coverage_mode: $([ "$KIND" = planning ] && echo off || echo "$COV_MODE")
@@ -1096,6 +1105,7 @@ yaml_writeback() {  # yaml_writeback <repo> <kind: full|planning> <part index>
   wb "$1" p1_min_acs P1_MIN "$fba"
   wb "$1" trace_mode TRACE "$fqa"; wb "$1" e2e_cmd E2E "$fqa"
   wb "$1" ready_gate G_READY "$fst"
+  [ "$2" != planning ] && wb "$1" plan_gate G_PLAN "$fst"
   wb "$1" hook_pre_commit H_PRE "$fstd"
   wb "$1" hook_commit_msg H_MSG "$fgit"
   wb "$1" guard_doc G_DOC "$(changed FEATDOC && echo y)"
@@ -1188,6 +1198,7 @@ guards_table() {
   printf '| `guard_prompt_context` | %s |\n| `guard_doc` | %s |\n| `guard_security_edit` | %s |\n| `guard_quality` | %s |\n' "$G_PCTX" "$G_DOC" "$G_SEC" "$G_QUAL"
   printf '| `hook_pre_commit` | %s |\n| `hook_commit_msg` | %s |\n| `ci_provider` | %s |\n| `trace_mode` | %s |\n| `gate_mode` | %s |\n' "$H_PRE" "$H_MSG" "$CI" "$TRACE" "$GATE"
   printf '| `work_item_mode` (CI) | %s |\n' "$WORKITEM"
+  printf '| `plan_gate` | %s |\n' "${G_PLAN:-off}"
   printf '| `ready_gate` | %s |\n| `design_mode` (CI) | %s |\n| `coverage_mode` (CI) | %s |\n| `ai_review` (CI) | %s |\n' \
     "$G_READY" "$DESIGN" "$COV_MODE$([ "$COV_MODE" != off ] && echo " (>= $COV_MIN%)")" "$AIREV"
 }
@@ -1597,7 +1608,7 @@ yget() {  # yget <repo> <key> : value from <repo>/aidlc.yaml ("" when missing) -
 yon() { [ "$(yget "$1" "$2")" != off ]; }   # a switch is on unless aidlc.yaml says off
 # engine_files <repo> : the engine scripts this project needs, from its aidlc.yaml answers.
 engine_files() {
-  E="aidlc-hook.sh aidlc-config.sh issue-type.sh story-gate.sh role-check.sh"   # dispatcher, protected files, roles: always
+  E="aidlc-hook.sh aidlc-config.sh issue-type.sh story-gate.sh plan-gate.sh role-check.sh"   # dispatcher, protected files, roles: always
   yon "$1" guard_destructive    && E="$E bash-guard.sh"
   yon "$1" guard_intent         && E="$E intent-guard.sh"
   yon "$1" guard_prompt_context && E="$E prompt-gate.sh"
@@ -1783,6 +1794,11 @@ doctor_repo() {
 
   if [ $planning = no ]; then
     say "Enforcement add-ons"
+    case "$AIDLC_PLAN_MODE" in
+      enforce) ok "plan_gate: enforce - code only after the developer approves the implementation plan" ;;
+      off)     warn "plan_gate: off - the agent may write code without a plan the developer approved (plan_gate: warn or enforce)" ;;
+      *)       warn "plan_gate: $AIDLC_PLAN_MODE - plans are not required yet; raise plan_gate to enforce when the team is ready" ;;
+    esac
     if [ "$AIDLC_READY_GATE" = on ]; then ok "ready_gate: on - code only for a story reviewed READY"
     else warn "ready_gate: off - code may start on criteria nobody reviewed (ready_gate: on in aidlc.yaml)"; fi
     cif=""; for f in "$D/azure-pipelines.yml" "$D/.github/workflows/aidlc.yml" "$D/.gitlab-ci.yml"; do [ -f "$f" ] && cif=$f; done

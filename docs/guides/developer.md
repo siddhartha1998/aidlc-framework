@@ -57,6 +57,7 @@ Why each rule exists:
 | Step | Workflow | What it does |
 |---|---|---|
 | Start | `start-work` | picks the type, builds the branch name, branches from the **remote default**, makes sure the description exists (drafting it with you if not) |
+| **Plan** | `plan-change` | weighs at least two approaches (performance, scalability, maintainability), picks one, lists the files and tests in `<ID>/plan.md`. You refine it in chat and approve it by typing `approve plan`; with `plan_gate` on, no code or unit tests before that, and only in the files it lists |
 | Build | `implement` | builds against every `AC-n`, writes tests tagged `<ID>:AC-n`, runs `build_cmd` / `test_cmd` |
 | Stuck on a bug | `debug` | reproduce → hypothesis → evidence → root cause, written into `bug.md` |
 | **Account for it** | `explain-change` | the agent walks you through its own diff, lists what it added that **no criterion required**, ranks the three places most likely to be wrong, then **stops** |
@@ -113,6 +114,9 @@ sentence, not a checkbox: cheap to write if you read the code, awkward if you di
 
 - Write source on an epic branch, against a missing description, or against criteria that are
   still template placeholders.
+- Write source before you approve its implementation plan (`plan_gate`), or touch a file the
+  approved plan does not list. It cannot approve the plan for you: the approval comes only from
+  you typing `approve plan`, and any change to the plan withdraws it.
 - End a turn with a feature's code newer than its feature document.
 - End a turn with the edited files failing the code or security standard. It gets one attempt
   to fix them, and is then told to hand over to you.
@@ -144,6 +148,9 @@ git commit -m "feat(12345): refund restores the balance on the original card"
 | `this branch names no work item` | branch name | `start-work`, or put the ID on line 1 of `.aaid-story` |
 | `no description for <ID>` | nobody wrote it | write it, or let the agent draft it with you and read it |
 | `has no acceptance criteria` | template copied, not written | replace the `<state>` placeholders with real criteria |
+| `Blocked by the plan gate: ... no implementation plan` | `plan_gate` is on and `<ID>/plan.md` does not exist | ask the agent for `plan-change`, read the plan, refine it, then type `approve plan` |
+| `Blocked by the plan gate: ... not approved yet` / `changed after it was approved` | the plan is a draft, or it changed since you approved it | read it (or what changed), then type `approve plan` |
+| `... is not in the approved plan` | the agent wants to touch a file section 4 does not list | let it add the file to the plan with the reason, read it, then `approve plan` again |
 | `Blocked by the ready gate` | `ready_gate: on` and the story is not reviewed READY | run `review-artifact` on the story; fix its BLOCKER / MAJOR findings |
 | CI: `design-check: … no ADR or threat model` | the PR touches `high_risk_paths` | ask the architect; name the ADR in the story or a commit (`ADR-0007`), or add the threat model |
 | CI: `coverage … below the floor` | new code without tests | add tests for the uncovered lines (the report lists them); never lower `coverage_min` in the PR |

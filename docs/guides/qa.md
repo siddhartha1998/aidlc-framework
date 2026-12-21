@@ -73,6 +73,12 @@ carries the tag the trace check looks for, anywhere in its name, attribute or co
 PAY-41:AC-2      or      PAY-41:TC-2
 ```
 
+You can automate before the developer's implementation plan is approved. The plan gate holds back
+the developer's code and unit tests until the developer approves the plan. Test code written under
+the QA role (`aidlc role qa`) is not part of that plan: it is allowed at any time and in any test
+file, so tests written from the acceptance criteria, or a failing test that reproduces a bug, can
+come first.
+
 P1 cases must be automated for the Definition of Done. Treat generated tests with the same
 suspicion as generated code: **revert the fix and check the test fails.** A test that passes
 before and after the change proves nothing.

@@ -29,11 +29,21 @@ that every piece of code has a reason a reviewer can check, and every reason has
 If the change touches `high_risk_paths`, say so now: it will need the security review at the end,
 and possibly a threat model first (`/threat-model`).
 
-## Step 2 — Plan, briefly, and show it
+## Step 2 — Build from the approved plan
 
-For each `AC-n` and each edge-case row: where it will be satisfied (file / component), and the
-test that will prove it. Five to fifteen lines, not an essay. Ask the person to confirm if the
-plan changes anything structural (new module, new dependency, schema change, public API change).
+Read `<ID>/plan.md`: the chosen approach (section 3), the files (section 4), the tests (section 5).
+With `plan_gate` on, code is refused until the person has approved it and then allowed only in
+the files it lists, so:
+
+- **No plan, or not approved yet:** stop. Run `/plan-change` first (weigh the options, write the
+  plan, refine it with the person) and wait for them to type `approve plan`.
+- **Approved:** build exactly that plan. For each `AC-n` and edge-case row, note where it is met
+  and which test proves it, as the plan says.
+- **The plan turns out wrong** (another file, another approach, a dependency): stop, update
+  `plan.md`, tell the person what changed and why, and ask them to approve it again. Never route
+  around the plan; never write the *Plan approved by* or *Plan fingerprint* lines.
+
+With `plan_gate: off` there is no gate, but the order is the same: plan, show it, then build.
 
 ## Step 3 — One criterion at a time
 

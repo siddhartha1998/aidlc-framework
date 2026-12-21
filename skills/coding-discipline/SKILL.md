@@ -23,6 +23,10 @@ Wrong assumptions cost the most, because everything after them is built on them.
   ask which one; never pick one silently.
 - If a simpler approach than the one asked for exists, say so. Push back when it is warranted.
 - When something is unclear, stop and name what is unclear.
+- For a story, task or bug, this thinking is written down as the implementation plan
+  (`/plan-change`): at least two approaches with their performance and scalability, the one
+  chosen and why, the files and the tests. Write no code and no unit tests until the developer
+  types `approve plan`.
 
 > "Export the users" - ask: which users, which fields, what format, how many rows? Do not
 > guess and write a CSV exporter for every column.
@@ -67,7 +71,8 @@ Turn the task into something you can check, then loop until the check passes.
 | add validation | tests for the invalid inputs, then make them pass |
 | refactor | the tests pass before and after, unchanged |
 
-For work in several steps, give a short plan first, each step with its check:
+The approved plan (`<ID>/plan.md`) names the files and the tests. Work through it in steps, each
+with its check:
 
 ```
 1. <step> -> verify: <test or command>

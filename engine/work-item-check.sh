@@ -13,6 +13,8 @@
 #               except chore/docs/ci/build/style, merges, reverts and fixups).
 #   4. review   when the pull request changes code, the description's Implementation record has
 #               "Developer review" and "Reviewed by" filled in - by the person, not the agent.
+#   5. plan     with plan_gate on, code has an implementation plan the developer approved, unchanged
+#               since (enforce: a problem; observe / warn: a note).
 # work_item_mode in aidlc.yaml: off | warn (report) | enforce (fail the build).
 #
 #   work-item-check.sh --diff <base-ref>                 CI
@@ -139,5 +141,24 @@ if [ -n "$CODE" ] && [ "$DESC_KIND" != research ]; then
   done
 elif [ -z "$CODE" ]; then
   note "no source code changed - the developer review is not required"
+fi
+
+# ---- 5. the implementation plan, when code changed (plan_gate)
+# Approved by the person before the code, and unchanged since: the fingerprint in plan.md must
+# still match its content. A problem only with plan_gate: enforce; a note in observe and warn.
+if [ -n "$CODE" ] && [ -f "$HOOKDIR/plan-gate.sh" ]; then
+  . "$HOOKDIR/plan-gate.sh"
+  if plan_applies "$DESC_KIND"; then
+    plan_status "$ROOT" "$ID" ci
+    _pr=${PLAN#"$TOP"/}; _pm=""
+    case "$PLAN_STATE" in
+      missing) _pm="no approved implementation plan: $_pr does not exist - the agent writes it (plan-change) and the developer approves it before the code is written" ;;
+      draft)   _pm="the implementation plan $_pr is not approved (Plan approved by is empty) - the developer approves it by typing approve plan in the agent's chat" ;;
+      stale)   _pm="the implementation plan $_pr changed after it was approved (approved $PLAN_FP, now $PLAN_NOW) - the developer reads the current version and approves it" ;;
+    esac
+    if [ -n "$_pm" ]; then
+      if [ "$AIDLC_PLAN_MODE" = enforce ]; then problem "$_pm"; else note "plan_gate: $AIDLC_PLAN_MODE - $_pm"; fi
+    fi
+  fi
 fi
 finish "$TYPE $ID"

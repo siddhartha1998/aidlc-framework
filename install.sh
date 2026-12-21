@@ -10,14 +10,14 @@
 #
 # Settings (environment variables):
 #   AIDLC_REPO   git URL of the framework   (default: iMark's Azure DevOps repository)
-#   AIDLC_REF    tag or branch to install    (default: v0.9.0)
+#   AIDLC_REF    tag or branch to install    (default: v0.10.0)
 #   AIDLC_HOME   where to install            (default: ~/.aidlc)
 #   AIDLC_NO_PATH=1  do not put `aidlc` on PATH
 # Uses your normal git login (Git Credential Manager), so no token handling here.
 
 set -u
 REPO=${AIDLC_REPO:-https://github.com/siddhartha1998/aidlc-framework.git}
-REF=${AIDLC_REF:-v0.9.0}
+REF=${AIDLC_REF:-v0.10.0}
 DIR=${AIDLC_HOME:-$HOME/.aidlc}
 BASE="bin engine context stacks/common"
 

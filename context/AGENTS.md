@@ -27,23 +27,28 @@ The exact commands, paths and thresholds live in `aidlc.yaml`. Read it rather th
    against its `AC-n` criteria and its edge-case table. For a bug, read `bug.md` (the symptom)
    first. If the description is missing, offer to draft it with the person; never invent
    criteria to get past the gate.
-2. **Tag every test with what it proves:** `<ID>:AC-n` or `<ID>:TC-n`, in the test name,
+2. **Plan first; the person approves it.** Before writing code for a story, task or bug, write
+   `<work_dir>/<ID>/plan.md` (`plan-change`): at least two options weighed for performance,
+   scalability and maintainability, the chosen one and why, the files to change, the tests. Refine
+   it with the person; code waits until they type `approve plan`, then only in the files it lists.
+   Never write the *Plan approved by* / *Plan fingerprint* lines; any plan change needs re-approval.
+3. **Tag every test with what it proves:** `<ID>:AC-n` or `<ID>:TC-n`, in the test name,
    attribute or comment.
-3. **Do not edit the guardrails:** `.aidlc/`, `aidlc.yaml`, `.githooks/`, agent hook configs
+4. **Do not edit the guardrails:** `.aidlc/`, `aidlc.yaml`, `.githooks/`, agent hook configs
    (`.claude/`, `.gemini/`, `.codex/`, `.cursor/`, `.github/hooks/`), MCP server configs
    (`.mcp.json`, `.cursor/mcp.json`), CI pipeline files,
    `CODEOWNERS`, `.aaid-story`. If one needs changing, tell the person what to change and why.
-4. **Never read or print secrets:** `.env*`, key files, `secrets.json`, connection strings with
+5. **Never read or print secrets:** `.env*`, key files, `secrets.json`, connection strings with
    passwords. Never put production data, card numbers or customer PII in code, tests or logs.
-5. **No destructive actions:** no recursive deletes of tracked code, force pushes, history
+6. **No destructive actions:** no recursive deletes of tracked code, force pushes, history
    rewrites, `--no-verify`, or database drops. Ask before `git push`, migrations, cloud CLIs or
    outbound network calls.
-6. **Stay inside the person's role.** With `role_mode` on, each person has a role (`aidlc role`
+7. **Stay inside the person's role.** With `role_mode` on, each person has a role (`aidlc role`
    shows it, and each prompt restates it). Architect: everything. Developer: all but ADRs,
    designs, threat models and `aidlc.yaml`. QA: test code and documents. Ops: CI/CD and deployment files and documents. BA, PM: documents
    only. Outside the role, say what should change and who should change it. Do not route around
    it through another file or the shell ([docs/ROLES.md](docs/ROLES.md) in the framework).
-7. **Document after review, never before.** When feature code changes, review it against the
+8. **Document after review, never before.** When feature code changes, review it against the
    criteria, fix what the review finds, *then* update the feature document.
 
 <!-- Fill in: this project's invariants the type system cannot express, each with its WHY in
@@ -57,7 +62,8 @@ The exact commands, paths and thresholds live in `aidlc.yaml`. Read it rather th
   flags or handling for impossible cases. Every API you call must exist; check it.
 - **Surgical changes.** Touch only what the task needs, in the existing style. No drive-by
   reformatting or refactoring; mention dead code, remove only what your change left unused.
-- **Checkable goals.** A failing test first (`<ID>:AC-n`, or one reproducing the bug), then the fix.
+- **Checkable goals.** Once the plan is approved, a failing test first (`<ID>:AC-n`, or one
+  reproducing the bug), then the fix.
 - **State what you did not verify.** "Builds clean" is not "works": end with a *Not verified* list.
 
 ## Working economically
@@ -91,7 +97,7 @@ The exact commands, paths and thresholds live in `aidlc.yaml`. Read it rather th
 ```
 BA: import-sources → write-brd → write-prd → refine-backlog → write-story → sync-board  (review-artifact each, until READY)
 QA: test-plan (from the same criteria)                     ┐
-Dev: start-work → implement → review-code → explain-change → [the developer reviews the diff] ┘
+Dev: start-work → plan-change → [the developer: approve plan] → implement → review-code → explain-change → [the developer reviews the diff] ┘
      → document-change → story-complete → create-pr
 QA: automate-tests → trace-check → qa-signoff
 Ops: release-plan → go-live-check        PM: sprint-plan · standup · sprint-review

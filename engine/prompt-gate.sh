@@ -195,12 +195,34 @@ usually faster than waiting for it.
 $SUGGEST"
 fi
 
+# ---------------------------------------------------------------- the implementation plan
+# Where the plan stands, restated every prompt: the agent must not start coding against a draft,
+# and must not drift from an approved plan without saying so. Logic: plan-gate.sh.
+PLAN_NOTE=""; PLAN_OK=yes
+if [ -f "$HOOKDIR/plan-gate.sh" ]; then
+  . "$HOOKDIR/plan-gate.sh"
+  if plan_applies "$DESC_KIND"; then
+    plan_status "$ROOT" "$ID"
+    _pmode=""; [ "$AIDLC_PLAN_MODE" = enforce ] || _pmode="
+(plan_gate: $AIDLC_PLAN_MODE - not refused yet, but plan first all the same.)"
+    if [ "$PLAN_STATE" = approved ]; then
+      PLAN_NOTE="[plan gate] Plan approved by $PLAN_BY ($PLAN_FP): $PLAN
+Implement exactly this plan: the approach in section 3, only the files in section 4. Needing another
+file or approach means updating the plan and asking the person to approve it again (approve plan) -
+any change to the plan withdraws the approval."
+    else
+      PLAN_OK=no; plan_message "$ID"
+      PLAN_NOTE="[plan gate] ${PLAN_MSG#Blocked by the plan gate: }$_pmode"
+    fi
+  fi
+fi
+
 # ---------------------------------------------------------------- Bug
 if [ "$DESC_KIND" = bug ]; then
   work_state
   if [ -z "$SRCCHANGED" ]; then
-    sug debug
-    NEXT="Next for the developer: investigate. Record what you rule out in section 5 as you go."
+    sug debug plan-change
+    NEXT="Next for the developer: investigate. Record what you rule out in section 5 as you go.$([ "$PLAN_OK" = no ] && printf '\n%s' 'Once the root cause is proven, /plan-change for the fix - the person approves it before the fix is written.')"
   elif [ -n "$DOCGAP" ]; then
     sug document-change review-code explain-change
     NEXT="Next for the developer: /document-change, then write the RCA in section 6 of $DESC."
@@ -221,7 +243,9 @@ disappear is not the same as a change that removes the cause.
 Before the turn ends you owe section 6, the root cause analysis: what the root cause actually
 was, why it was not caught, how long it was live, and what stops it recurring. A test that
 fails without the fix is the minimum there.
-
+${PLAN_NOTE:+
+$PLAN_NOTE
+}
 $NEXT
 $SUGGEST"
 fi
@@ -242,9 +266,13 @@ $SUGGEST"
 fi
 
 work_state
-if [ -z "$SRCCHANGED" ]; then
+if [ -z "$SRCCHANGED" ] && [ "$PLAN_OK" = no ]; then
+  sug plan-change
+  NEXT="Next for the developer: /plan-change - weigh the options, then approve the plan (approve plan)
+before any code is written."
+elif [ -z "$SRCCHANGED" ]; then
   sug implement
-  NEXT="Next for the developer: implement against those criteria. Nothing is changed yet."
+  NEXT="Next for the developer: implement the approved plan against those criteria. Nothing is changed yet."
 elif [ -n "$DOCGAP" ]; then
   sug document-change review-code explain-change
   NEXT="Next for the developer: /document-change - feature source has changed and at least one
@@ -261,6 +289,8 @@ Write code only against those criteria. If this prompt asks for something outsid
 say which criterion it falls outside and get the description updated before building it.
 When you change a feature, update docs/features/<area>.md in the same turn: what changed
 in behaviour, what you tested, and what you did NOT verify.
-
+${PLAN_NOTE:+
+$PLAN_NOTE
+}
 $NEXT
 $SUGGEST"

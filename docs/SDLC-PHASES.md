@@ -40,7 +40,7 @@ criteria. The arrows are dependencies, not hand-offs that wait for a meeting.
 | 1 | **Requirements** | BA | `/import-sources`, `/write-brd`, `/write-prd`, `/review-artifact` | `planning/sources/` (`SRC-n`), `planning/brd.md` (`BR-n`), `planning/prd.md` (`FR-n`, `NFR-n`) | BRD and PRD review verdicts **READY**; `trace-check --plan` shows every BR covered and every requirement sourced |
 | 2 | **Design** | Architect | `/write-design`, `/review-design`, `/tech-stack-decision`, `/write-adr`, `/threat-model` | `<ID>/design.md`, `adr/NNNN-*.md`, `planning/threat-model.md` | design READY; ADR *Accepted* for each significant decision; threat model for high-risk scope (enforced in CI by the design check) |
 | 3 | **Backlog & Plan** | BA, PM, QA | `/refine-backlog`, `/write-story`, `/review-artifact`, `/test-plan`, `/sprint-plan` | `work/<ID>/story.md`, `work/<ID>/test-plan.md`, sprint plan | **Definition of Ready** (§4) |
-| 4 | **Build** | Developer | `/start-work`, `/implement`, `/review-code`, `/debug`, `/explain-change`, `/document-change`, `/story-complete` | code + tests, `docs/features/<area>.md`, Implementation record | every AC met; developer review written (hooks enforce) |
+| 4 | **Build** | Developer | `/start-work`, `/plan-change`, `/implement`, `/review-code`, `/debug`, `/explain-change`, `/document-change`, `/story-complete` | `<ID>/plan.md` (approved by the developer), code + tests, `docs/features/<area>.md`, Implementation record | plan approved before code (`plan_gate`); every AC met; developer review written (hooks enforce) |
 | 5 | **Test** | QA | `/test-plan`, `/automate-tests`, `/trace-check`, `/raise-bug`, `/qa-signoff` | executed test plan, automated tests, `work/BUG-*/bug.md` | `/qa-signoff` verdict **PASS** |
 | 6 | **Review & Merge** | Developer + reviewer | `/create-pr`, `code-reviewer` / `security-reviewer` agents | PR | CI green (fixed point 4), ≥1 human approval, security review on `high_risk_paths` |
 | 7 | **Release** | Ops | `/release-plan`, `/go-live-check` | `releases/<version>.md` (notes, rollback, checklist) | go-live checklist **GO**, signed by a named person |
@@ -74,6 +74,8 @@ goes through the flow; the code that already exists does not.
 6. `/review-artifact` verdict is **READY**, or **READY_WITH_FIXES** with every fix resolved.
 7. It traces to a PRD requirement (`FR-n`) or names why it does not (tech debt, bug, compliance).
 8. QA has read the criteria and can test each one (QA raises a criterion they cannot test).
+
+9. The developer has approved the implementation plan (`<ID>/plan.md`, `approve plan`) before the agent writes code — required by `plan_gate`. (This is ready-to-build, checked when work starts, not when the story enters a sprint.)
 
 **Definition of Done** — a story is done when:
 1. Every `AC-n` is **met**, shown file-and-symbol in `/story-complete`.

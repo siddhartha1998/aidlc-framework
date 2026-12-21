@@ -46,6 +46,7 @@ aidlc-config.sh                   reads aidlc.yaml → AIDLC_* variables (incl. 
 issue-type.sh                     work-item type from id / branch
 intent-guard.sh  prompt-gate.sh   event: prompt
 story-gate.sh                     event: pre-edit   (per file)
+plan-gate.sh                      plan gate: sourced by story-gate, prompt-gate, work-item-check; --approve on the prompt "approve plan"
 bash-guard.sh                     event: pre-shell
 security-check.sh                 event: post-edit  (per file; the edit log is kept by the dispatcher)
 doc-stop-gate.sh quality-gate.sh  event: stop
