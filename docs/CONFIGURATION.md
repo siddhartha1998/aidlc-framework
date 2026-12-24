@@ -56,7 +56,7 @@ project raises it to `warn` or `enforce`.
 | `default_branch` | string | detected from `origin/HEAD` | `main` | create-pr, CI, standards |
 | `tracker` | `azure` · `github` · `gitlab` · `none` | detected from the `origin` remote | `azure` | where work items and PRs live: create-pr, sync-board, refine-backlog, raise-bug, `aidlc connect` |
 | `connect` | `cli` · `mcp` · `both` · `none` | `cli` | `both` | how agents reach the tracker. `mcp`/`both`: `init` writes the MCP server into each agent's project config, and the workflows prefer MCP tools. Each person signs in with their own account (`aidlc connect`) |
-| `ado_org` | URL | from an Azure DevOps remote | `https://dev.azure.com/imarkdevops` | create-pr, sync-board, sprint-plan, standup, status-report (`az boards` / `az repos`), the Azure DevOps MCP server |
+| `ado_org` | URL | from an Azure DevOps remote | `https://dev.azure.com/your-org` | create-pr, sync-board, sprint-plan, standup, status-report (`az boards` / `az repos`), the Azure DevOps MCP server |
 | `ado_project` | string | from an Azure DevOps remote | `fewaTMSv3` | same (`ado_mcp_project` for the MCP server) |
 | `gitlab_url` | URL | from a GitLab remote, else `https://gitlab.com` | `https://gitlab.example.com` | the GitLab MCP server (`<gitlab_url>/api/v4/mcp`) |
 | `structure` | `single` · `combined` | detected | `combined` | `init`, `doctor` |
@@ -238,7 +238,7 @@ stacks: dotnet node
 agents: claude codex cursor
 ci_provider: azure
 default_branch: master
-ado_org: https://dev.azure.com/imarkdevops
+ado_org: https://dev.azure.com/your-org
 ado_project: fewaTMSv3
 
 gate_mode: observe

@@ -9,7 +9,7 @@ argument-hint: "<story id | feature | path>"
 Think like an attacker before the code exists, when a design change still costs a conversation.
 Mandatory when the scope touches `high_risk_paths` from `aidlc.yaml`, or handles payments,
 card data, credentials, cryptographic keys, personal data, authentication, authorisation or
-tenant isolation. iMark builds payment systems: assume someone motivated is reading the design.
+tenant isolation. Assume someone motivated is reading the design.
 
 ---
 

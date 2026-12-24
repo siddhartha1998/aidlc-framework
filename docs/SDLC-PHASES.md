@@ -1,4 +1,4 @@
-# The iMark AI-assisted SDLC — phases, roles, artifacts, gates
+# The AI-assisted SDLC — phases, roles, artifacts, gates
 
 This is the contract every command, template, hook and guide in this framework follows. If a
 command disagrees with this page, the command is wrong.

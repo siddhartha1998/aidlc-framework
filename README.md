@@ -1,6 +1,6 @@
-# imark-aidlc — iMark's AI-assisted development lifecycle
+# aidlc — the AI-assisted development lifecycle
 
-One framework that any iMark project adopts, new or existing, in any language, with any AI
+One framework that any project adopts, new or existing, in any language, with any AI
 coding agent. It gives every role a defined part in the cycle: BA, QA, developer, tech lead,
 PM and release/ops. It gives the AI agents guardrails that bind them. It also generates the
 git, code and security standards a project is held to. **AI drafts, a named person decides**,
@@ -58,16 +58,16 @@ Adding a language means adding one `.conf` file. No script changes.
 ```sh
 # 1. Adopt it in a new or existing project: a wizard walks seven steps in SDLC order
 #    project -> AI agents -> BA -> QA -> Dev (+PM, Ops) -> guardrails -> git/code/security standards
-sh path/to/imark-aidlc/bin/aidlc init <dir>
+sh path/to/aidlc/bin/aidlc init <dir>
 
 #    non-interactive, recommended defaults (new repo: gates enforce; existing repo: gates observe)
-sh path/to/imark-aidlc/bin/aidlc init <dir> --yes
+sh path/to/aidlc/bin/aidlc init <dir> --yes
 
 # 2. Check the result (exit status 0 = clean; a combined project checks every part)
-sh path/to/imark-aidlc/bin/aidlc doctor <dir>
+sh path/to/aidlc/bin/aidlc doctor <dir>
 
 # 3. Later: upgrade the vendored engine to this framework version
-sh path/to/imark-aidlc/bin/aidlc sync <dir>
+sh path/to/aidlc/bin/aidlc sync <dir>
 ```
 
 Every step asks first, and **every "yes" generates default files** the team then edits to fit

@@ -20,7 +20,7 @@ Workflow names below are agent-neutral. Run them as follows:
 
 ```sh
 git config core.hooksPath .githooks          # pre-commit + commit-msg (fixed point 3)
-sh <path-to>/imark-aidlc/bin/aidlc doctor .  # 0 failing = you are set up
+sh <path-to>/aidlc/bin/aidlc doctor .  # 0 failing = you are set up
 ```
 
 The agent hooks need no setup; they load from the agent's config in the repository. Codex users

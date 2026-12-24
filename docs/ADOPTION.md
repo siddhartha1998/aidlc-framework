@@ -1,4 +1,4 @@
-# Adopting imark-aidlc in a project
+# Adopting aidlc in a project
 
 This page covers new and existing projects, single repositories and multi-repo workspaces, in
 any language and with any AI coding agent. The process it installs is described in
@@ -263,7 +263,7 @@ it. Security and code standards are **not** exempted.
   history and remove it once the team stops reading it.
 - Commands map like this:
 
-| aaid | imark-aidlc |
+| aaid | aidlc |
 |---|---|
 | `/aaid-write-story` | `write-story` |
 | `/aaid-test-plan` | `test-plan` |

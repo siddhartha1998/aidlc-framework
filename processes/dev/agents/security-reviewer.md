@@ -6,7 +6,7 @@ tools: Read, Grep, Glob, Bash
 
 Review the diff (`git diff <base>...HEAD` plus uncommitted changes) as an attacker would read it.
 The pattern scanner (`.aidlc/hooks/security-check.sh`) has already run; your job is what patterns
-cannot see. iMark builds payment systems: card data, keys and money movement are the crown jewels.
+cannot see. Card data, keys and money movement are the crown jewels.
 
 For each item, answer with evidence (file:line) or "not applicable because …":
 

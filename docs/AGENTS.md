@@ -1,6 +1,6 @@
 # AI coding agents — support matrix
 
-imark-aidlc does not depend on any one AI agent. The guardrails are one engine (POSIX `sh` in
+aidlc does not depend on any one AI agent. The guardrails are one engine (POSIX `sh` in
 `.aidlc/hooks/`). Each agent reaches it through `aidlc-hook.sh <agent> <event>`, which:
 1. normalises the agent's hook payload,
 2. runs the guardrails enabled in `aidlc.yaml`,

@@ -67,7 +67,7 @@ Rules while extracting:
 - **One need per row.** Split compound rows.
 - **Priorities come from the sources or the sponsor.** If none was given, write `Should` and
   raise a `Q-n` — do not mark something `Must` on your own judgement.
-- **iMark context:** payment, card and personal data imply PCI DSS, PII and NRB/regulator
+- **Regulated data:** payment, card and personal data imply PCI DSS, PII and regulator
   obligations — when the sources touch them, add the matching rule or a `Q-n`; never assume
   they do not apply.
 

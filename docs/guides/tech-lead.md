@@ -19,8 +19,8 @@ Workflow names below are agent-neutral. Run them as follows:
 ## 1. Onboarding a repository (phase 0)
 
 ```sh
-sh <path>/imark-aidlc/bin/aidlc init <repo>      # the wizard: stacks, agents, every guardrail
-sh <path>/imark-aidlc/bin/aidlc doctor <repo>    # until "0 failing"
+sh <path>/aidlc/bin/aidlc init <repo>      # the wizard: stacks, agents, every guardrail
+sh <path>/aidlc/bin/aidlc doctor <repo>    # until "0 failing"
 ```
 
 Decide these yourself rather than accepting defaults blindly:
@@ -148,7 +148,7 @@ A role is a setting on each PC, so also make the rules required reviews on `main
 - `aidlc sync <repo>` after the team agrees to a new framework version. Read the CHANGELOG
   first.
 - `aidlc doctor` after sync, and whenever "the hooks stopped working".
-- When a gate is wrong for everyone, not just your repo, raise it against imark-aidlc rather
+- When a gate is wrong for everyone, not just your repo, raise it against aidlc rather
   than forking the script. Copies drift.
 - When an agent vendor changes its hook format, the dispatcher tests catch it. Re-run
   `sh tests/run-all.sh` in the framework repo.

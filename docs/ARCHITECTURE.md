@@ -1,4 +1,4 @@
-# imark-aidlc architecture — any language, any AI coding agent
+# aidlc architecture — any language, any AI coding agent
 
 This page is the design contract for v0.3. Every script, generator and doc follows it.
 [SDLC-PHASES.md](SDLC-PHASES.md) is the *process* contract; this is the *mechanism*.

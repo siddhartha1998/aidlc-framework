@@ -1,4 +1,4 @@
-# Getting started — use imark-aidlc in any project, on any PC
+# Getting started — use aidlc in any project, on any PC
 
 This is the step-by-step version. The detail behind each step is in [ADOPTION.md](ADOPTION.md).
 
@@ -184,7 +184,7 @@ the original by hand and delete the proposal.
 ```sh
 aidlc doctor .                     # repeat until "0 failing"
 git add -A
-git commit -m "chore: set up imark-aidlc"
+git commit -m "chore: set up aidlc"
 git push -u origin chore/aidlc-setup
 ```
 
@@ -355,7 +355,7 @@ git -C ~/.aidlc fetch --depth 1 origin v0.10.0 && git -C ~/.aidlc checkout -q FE
 cd path/to/your-project
 aidlc sync .              # refreshes .aidlc/ (engine, stacks, workflows) to the new version
 aidlc doctor .
-git add .aidlc && git commit -m "chore: imark-aidlc 0.10.0"
+git add .aidlc && git commit -m "chore: aidlc 0.10.0"
 ```
 
 **Changing the setup** (add an agent, switch on a gate, change CI): the tech lead runs

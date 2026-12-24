@@ -1,6 +1,6 @@
 # Changelog
 
-All notable changes to imark-aidlc. Versions follow [semver](https://semver.org): a project
+All notable changes to aidlc. Versions follow [semver](https://semver.org): a project
 bumps its pinned version deliberately with `aidlc sync`.
 
 ## 0.10.0 — the implementation-plan gate: the developer approves the plan before any code
