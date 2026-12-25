@@ -17,7 +17,8 @@ rules.
 
 ## Step 1 — Settings, type and id
 
-Read `aidlc.yaml`: `work_dir`, `templates_dir`, `planning_root`, `id_regex`, `default_branch`.
+Read `aidlc.yaml`: `work_dir`, `templates_dir`, `planning_root`, `id_regex`, `default_branch`,
+`branch_prefixes` and `branch_require_id`.
 Then establish three things from what the person told you, or by asking: **type**,
 **work-item id**, **title**. The id must match `id_regex`. If they have no id yet, say so — the
 branch can still be created, but the guardrails will have nothing to resolve and will refuse
@@ -26,12 +27,12 @@ generated code.
 | Type | Prefix | Needs before code | Owes afterwards |
 |---|---|---|---|
 | Epic | `epic/` | — **no code at all** | — |
-| Story | `feat/` | `story.md` + acceptance criteria | feature doc change-log |
+| Story | `feature/` | `story.md` + acceptance criteria | feature doc change-log |
 | Task | `task/` | `story.md` + acceptance criteria | feature doc change-log |
 | Sub-Task | `subtask/` | `story.md` + acceptance criteria | feature doc change-log |
-| Bug | `fix/` | `bug.md` with the observed behaviour | **RCA** + feature doc |
+| Bug | `bugfix/` (`fix/`, `hotfix/` when urgent) | `bug.md` with the observed behaviour | **RCA** + feature doc |
 | Research / spike | `spike/` | `research.md` with the question | findings |
-| Improvement / Refactor | `refactor/` | nothing | existing feature doc updated |
+| Improvement / Refactor | `refactor/` `docs/` `test/` `chore/` | nothing | existing feature doc updated |
 
 If the type is **Epic**, stop here. Do not create a working branch. An epic is a container whose
 acceptance criteria live in its children; offer `/refine-backlog` to break it down, then start
@@ -43,10 +44,15 @@ one of the children.
 <prefix>/<ID>-<slug>
 ```
 
-The slug comes from the title: lower-cased, non-alphanumerics collapsed to single hyphens,
-trimmed to roughly 40 characters, no trailing hyphen. Keep the words that distinguish this work
-from its siblings — `fix/BUG-4471-safari-login-loop`, not
-`fix/BUG-4471-fix-the-bug-where-login-loops-on-safari-browsers`.
+The prefix must be one of `branch_prefixes` in `aidlc.yaml` (when it is set), and the id comes
+right after it (an improvement such as `refactor/` or `docs/` may leave it out; so may every
+branch when `branch_require_id: no`). The slug comes from the title: lower-cased,
+non-alphanumerics collapsed to single hyphens, trimmed to roughly 40 characters, no trailing
+hyphen. Keep the words that distinguish this work from its siblings —
+`bugfix/4471-safari-login-loop`, not `bugfix/4471-fix-the-bug-where-login-loops-on-safari`.
+
+A name that breaks the project's branch standard is refused when you create the branch, at
+every commit (pre-commit) and in CI, so build it right here.
 
 Show the branch name and let the person correct it before you run anything. A branch name is
 awkward to change after the first push.

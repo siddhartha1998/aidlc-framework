@@ -55,7 +55,10 @@ For each `AC-n` in order:
 2. **Tag the test** with `<ID>:AC-n` — in the test name, an attribute/trait/tag, or a comment on
    the test — whatever is idiomatic in this test framework. If QA's plan has a `TC-n` for it,
    `<ID>:TC-n` is equally good. The trace check reads these tags.
-3. **Write the smallest code that makes it pass**, following the existing patterns.
+3. **Write the smallest code that makes it pass**, following the existing patterns and held to
+   the engineering standard (the `coding-discipline` skill, section 5): the right layer, reused
+   helpers, one responsibility per unit, no N+1 or unbounded reads, errors handled where they can
+   be acted on. Code a principal engineer would sign, not merely code that passes.
 4. **Run the tests** (`test_cmd`, scoped to the affected tests if the command allows).
 5. Note the criterion as met, and where.
 

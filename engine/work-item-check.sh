@@ -5,7 +5,8 @@
 # that runs them. Code typed by hand, written in an agent without hooks, or committed with
 # --no-verify reaches the pull request unchecked. This is the same rule where nobody can skip it:
 #   1. branch   the source branch is <type>/<ID>-<slug>; chore/docs/ci/build/style/refactor/...
-#               (improvements) may omit the id. Integration branches (main, develop, release/*)
+#               (improvements) may omit the id. With branch_prefixes set, the prefix is one of
+#               them and the slug is lower case with hyphens (aidlc_branch_check). Integration branches (main, develop, release/*)
 #               and dependency bots are not checked.
 #   2. item     a story/task/bug branch has its description (work_dir/<ID>/story.md or bug.md);
 #               a story has at least one written acceptance criterion; an epic branch has no code.
@@ -92,6 +93,7 @@ fi
 [ "$BR" = "?" ] && finish "commits checked"
 
 # ---- 1. branch
+aidlc_branch_check "$BR" || problem "$AIDLC_BRANCH_WHY"
 ID=$(printf '%s' "$BR" | grep -o -E -i "${AIDLC_ID_REGEX:-[A-Za-z]+-[0-9]+(-[0-9]+)*}" | head -1 | tr 'a-z' 'A-Z')
 resolve_type "$BR" "$ID"
 if [ "$CODE_ALLOWED" = no ]; then

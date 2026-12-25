@@ -3,6 +3,88 @@
 All notable changes to aidlc. Versions follow [semver](https://semver.org): a project
 bumps its pinned version deliberately with `aidlc sync`.
 
+## 0.11.0 — git conventions you configure, checked everywhere; the engineering standard; CONTRIBUTING.md
+
+The branch and commit rules were written into the scripts: the prefixes were fixed, nothing
+checked a branch name before the pull request, and a team could not change the commit form. Now
+they are settings in `aidlc.yaml` that an architect changes by PR, with common defaults, and the
+same rule is checked at every point: when the agent creates a branch, at every commit, and in CI.
+
+### Branch names
+
+- **New settings:** `branch_prefixes` (the allowed `<prefix>/` list) and `branch_require_id`
+  (`yes`: a story, task or bug branch carries its work-item id right after the prefix).
+- **Default for new projects:** `feature bugfix fix hotfix refactor docs test release chore`, plus
+  `task subtask epic spike`. A branch is `<prefix>/<ID>-<slug>`, the slug in lower case with
+  words joined by single hyphens: `feature/1234-merchant-onboarding`,
+  `bugfix/1235-transaction-timeout`. Improvements (`refactor/`, `docs/`, `test/`, `chore/` ...)
+  may leave the id out (`docs/api-reference`); `release/<version>` is checked for its form only.
+- **Checked in three places**, with one message that says what is wrong and suggests a name:
+  - **the agent** (`bash-guard.sh`): `git checkout -b`, `git switch -c`, `git branch <name>`,
+    `git branch -m` and `git worktree add -b` with a name that breaks the rule are refused, in
+    every agent. `start-work` builds the name from `branch_prefixes`;
+  - **pre-commit**: a commit on a misnamed branch is refused, for people too
+    (`git branch -m <new-name>` fixes it);
+  - **CI** (`work-item-check.sh`, with `work_item_mode` on): the pull request's source branch.
+- `main`, `develop`, the default branch and dependency-bot branches are never checked.
+
+### Commit messages
+
+- **Default form:** `<type>(<scope>): <subject> (#<ID>)`, for example
+  `feat(identity): add new feature for processing payments (#1234)`. The scope and the `(#ID)`
+  are optional in the form; a trailing `(#1234)` now counts as naming the work item.
+- **New settings:** `commit_types`, `commit_require_id` (the types that must name a work item;
+  new projects: `feat fix`), `commit_max_length` (72) and `commit_pattern` (a regular expression
+  that replaces the default form, for a team with its own standard). The commit-msg hook and the
+  CI check of every commit in a PR read them.
+
+### The engineering standard: plans and code a principal engineer would sign
+
+The agents were told to keep code small, but not what well-designed code looks like, so a short
+diff could still land in the wrong layer, repeat a rule or fall over at 10x the load.
+
+- **`coding-discipline` skill, new section 5:** fit the codebase (its layers, ADRs and helpers);
+  design for change (one responsibility per unit, a business rule in one place, domain names,
+  decisions apart from I/O, compatible public contracts); hold up at scale (no N+1, no unbounded
+  reads, timeouts, idempotent retries, no blocking on async paths); fail well (validate at the
+  boundary, never swallow, useful logs without secrets); and the entry-level habits to reject.
+  Simplicity first still holds: senior means the simplest design that lasts, not more abstraction.
+- **`/plan-change`** weighs a fifth dimension, **Fit with this project**, and reviews the plan as
+  a principal engineer would before the developer sees it. The plan template asks for it.
+- **`/implement`** holds the code to that standard; the **code-reviewer** agent gains a
+  "Design and scale" check; every agent's `AGENTS.md` carries a one-line summary.
+- Existing projects: `aidlc sync` brings the new `/plan-change`, `/implement` and code-reviewer
+  (they live in `.aidlc/`). The skill (`.claude/skills/`, `.agents/skills/`), the plan template
+  (`docs/templates/plan-template.md`) and the `AGENTS.md` section are the team's own copies and are
+  never overwritten: delete a copy you have not edited and run `aidlc sync` (skill) or `aidlc init`
+  (template) to get the new one, or merge the new text by hand.
+
+### CONTRIBUTING.md
+
+- **In projects:** `aidlc init` writes `CONTRIBUTING.md` at each repository's root when the git
+  standard is on: joining, branches, commits, the code and security checks, pull requests and
+  working with AI agents. Never overwritten.
+- **In the framework:** a new `CONTRIBUTING.md` (set-up, where each kind of change goes, tests,
+  conventions, releases) replaces the README's "Releasing a change" section.
+
+### Existing projects
+
+Nothing changes until you choose it: a missing `branch_prefixes` means branch names are not
+checked, and a missing `commit_require_id` keeps the old rule (every type except `chore`, `docs`,
+`ci`, `build` and `style` names a work item). To adopt:
+
+1. `aidlc sync` brings the engine, including the new `branch-check.sh`.
+2. Re-run `aidlc init` (it never overwrites a file you changed):
+   - `.githooks/pre-commit` gains the branch check;
+   - an unchanged `.githooks/commit-msg` is replaced by the one that reads the `commit_*` keys;
+     one the team edited is kept, with the new one beside it as `commit-msg.aidlc-proposed`;
+   - `CONTRIBUTING.md` is written if the project has none.
+3. Add the keys to `aidlc.yaml` by PR (docs/CONFIGURATION.md §4) and update
+   `docs/standards/GIT-STANDARD.md` to match.
+
+Also fixed: re-running `aidlc init` could not add the role check to a pre-commit written from the
+current template (the line it looked for had changed); it now finds it.
+
 ## 0.10.0 — the implementation-plan gate: the developer approves the plan before any code
 
 Until now the agent went straight from acceptance criteria to code, and the developer first saw

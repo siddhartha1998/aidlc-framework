@@ -1,16 +1,20 @@
 #!/bin/sh
-# iMark AIDLC commit-msg — the git standard for commit messages (docs/standards/GIT-STANDARD.md).
+# aidlc commit-msg — the git standard for commit messages (docs/standards/GIT-STANDARD.md).
 # Installed by `aidlc init`. Activate once per clone:  git config core.hooksPath .githooks
 #
-#   <type>(<optional scope>): <subject>          subject <= 72 characters
+#   <type>(<optional scope>): <subject> (#<optional id>)     subject <= commit_max_length (72)
 #
 #   <body: what changed and why>
 #
-#   Refs: <work-item id>                         or the id anywhere in the subject
+#   Refs: <work-item id>                         or the id anywhere in the message
 #
-# Types: feat fix refactor perf test docs build ci chore revert style.
-# A work-item id (aidlc.yaml id_regex) is required, except for chore/docs/ci/build/style and for
-# merge, revert, fixup! and squash! commits - those trace through the PR instead.
+# Everything a team may change is in aidlc.yaml (never edit this file - copies drift):
+#   commit_types       the allowed types           feat fix refactor perf test docs build ci chore revert style
+#   commit_require_id  types that must name a work item; empty = never     (missing: all but chore docs ci build style)
+#   commit_max_length  the subject's limit         72
+#   commit_pattern     an ERE for the subject that replaces the Conventional Commits form (optional)
+#   id_regex           how a work-item id looks
+# Merge, revert, fixup! and squash! commits are accepted as generated.
 
 MSG_FILE="$1"
 [ -f "$MSG_FILE" ] || exit 0
@@ -23,11 +27,25 @@ case "$SUBJECT" in
   "Merge "*|"Revert "*|"fixup! "*|"squash! "*|"amend! "*) exit 0 ;;
 esac
 
+# Defaults - the rule before these settings existed, so an older aidlc.yaml keeps its behaviour.
 ID_REGEX='[A-Za-z]+-[0-9]+(-[0-9]+)*|[0-9]{3,}'
+TYPES_LIST='feat fix refactor perf test docs build ci chore revert style'
+REQUIRE_ID='feat fix refactor perf test revert'
+MAXLEN=72
+PATTERN=''
 if [ -f .aidlc/hooks/aidlc-config.sh ]; then
   # shellcheck disable=SC1091
-  . .aidlc/hooks/aidlc-config.sh 2>/dev/null && aidlc_load . 2>/dev/null && [ -n "${AIDLC_ID_REGEX:-}" ] && ID_REGEX="$AIDLC_ID_REGEX"
+  if . .aidlc/hooks/aidlc-config.sh 2>/dev/null && aidlc_load . 2>/dev/null; then
+    [ -n "${AIDLC_ID_REGEX:-}" ] && ID_REGEX="$AIDLC_ID_REGEX"
+    [ -n "${AIDLC_COMMIT_TYPES:-}" ] && TYPES_LIST="$AIDLC_COMMIT_TYPES"
+    [ -n "${AIDLC_COMMIT_REQUIRE_ID+x}" ] && REQUIRE_ID="$AIDLC_COMMIT_REQUIRE_ID"
+    [ -n "${AIDLC_COMMIT_MAX:-}" ] && MAXLEN="$AIDLC_COMMIT_MAX"
+    PATTERN="${AIDLC_COMMIT_PATTERN:-}"
+  fi
 fi
+TYPES=$(printf '%s' "$TYPES_LIST" | tr -s ' ' '|' | sed 's/^|//; s/|$//')
+EXPECTED='<type>(<scope>): <subject> (#<id>)'; [ -n "$PATTERN" ] && EXPECTED="$PATTERN"
+NEEDS_ID=$REQUIRE_ID; [ -n "$NEEDS_ID" ] || NEEDS_ID='no type'
 
 fail() {
   cat >&2 <<EOF
@@ -35,27 +53,34 @@ fail() {
 
   Your subject:  $SUBJECT
 
-  Expected:      <type>(<scope>): <subject>
-  Types:         feat fix refactor perf test docs build ci chore revert style
-  Example:       feat(payments): PAY-12 refund a captured payment
-                 fix: BUG-0007 stop the Safari login redirect loop
+  Expected:      $EXPECTED
+  Types:         $TYPES_LIST
+  Needs an id:   $NEEDS_ID
+  Example:       feat(payments): refund a captured payment (#1234)
+                 fix: stop the Safari login redirect loop (#1235)
 
-  The work-item id may also go in a trailer line:  Refs: PAY-12
-  See docs/standards/GIT-STANDARD.md
+  The scope and the (#<id>) are optional in the form. The work-item id may also go
+  anywhere in the message, or in a trailer line:  Refs: 1234
+  See docs/standards/GIT-STANDARD.md (settings: commit_* in aidlc.yaml)
 EOF
   exit 1
 }
 
-TYPES='feat|fix|refactor|perf|test|docs|build|ci|chore|revert|style'
-printf '%s' "$SUBJECT" | grep -q -E "^($TYPES)(\([a-zA-Z0-9._/-]+\))?!?: [^[:space:]]" \
-  || fail "The subject is not in Conventional Commits form."
+if [ -n "$PATTERN" ]; then
+  printf '%s' "$SUBJECT" | grep -q -E -- "$PATTERN" || fail "The subject does not match this project's commit_pattern."
+else
+  printf '%s' "$SUBJECT" | grep -q -E "^($TYPES)(\([a-zA-Z0-9._/-]+\))?!?: [^[:space:]]" \
+    || fail "The subject is not in Conventional Commits form, or its type is not one of: $TYPES_LIST."
+fi
 
 LEN=$(printf '%s' "$SUBJECT" | wc -c | tr -d ' ')
-[ "$LEN" -le 72 ] || fail "The subject is $LEN characters; the limit is 72. Move the detail into the body."
+[ "$LEN" -le "$MAXLEN" ] || fail "The subject is $LEN characters; the limit is $MAXLEN. Move the detail into the body."
 
-TYPE=$(printf '%s' "$SUBJECT" | sed -E 's/^([a-z]+).*/\1/')
-case "$TYPE" in chore|docs|ci|build|style) exit 0 ;; esac
+TYPE=$(printf '%s' "$SUBJECT" | sed -E 's/^([A-Za-z]+).*/\1/' | tr 'A-Z' 'a-z')
+case " $REQUIRE_ID " in *" $TYPE "*) ;; *) exit 0 ;; esac
 
 BODY=$(grep -v '^#' "$MSG_FILE" | tr -d '\r')
+# A trailing (#<id>) on the subject names the work item, in the id_regex shape or as a plain number.
+printf '%s' "$SUBJECT" | grep -q -E "\(#($ID_REGEX|[0-9]+)\)[[:space:]]*$" && exit 0
 if printf '%s\n' "$BODY" | grep -q -E "(^|[^A-Za-z0-9])($ID_REGEX)([^A-Za-z0-9]|$)"; then exit 0; fi
-fail "A '$TYPE' commit must name its work item (pattern: $ID_REGEX) - in the subject or as 'Refs: <id>'."
+fail "A '$TYPE' commit must name its work item (pattern: $ID_REGEX) - as (#<id>) at the end of the subject, in the message, or as 'Refs: <id>'."

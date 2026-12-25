@@ -90,7 +90,11 @@ What it generates, in brief:
 - Each agent you selected gets its hook config and its workflow commands.
 - `.githooks/` gets pre-commit and commit-msg hooks.
 - `docs/standards/` gets the GIT, CODE (a section per stack and per part) and SECURITY standards,
-  plus `.editorconfig` and each stack's linter and formatter configs.
+  plus `.editorconfig` and each stack's linter and formatter configs. `CONTRIBUTING.md` at the
+  root tells a newcomer how to join, branch, commit and open a pull request.
+- The branch and commit rules are settings in `aidlc.yaml` (`branch_prefixes`, `commit_*`), with
+  `feature/<ID>-<slug>` and `feat(scope): subject (#ID)` as the defaults. The agent, pre-commit,
+  commit-msg and CI all check them.
 - `docs/templates/` gets the artifact templates of the processes you chose.
 - You get a CI pipeline and a PR template.
 
@@ -173,15 +177,12 @@ docs/  tests/                   for maintainers: never downloaded by the lightwe
 | a guardrail off | — | its script |
 | no Codex / Copilot | — | the Windows `.ps1` shim |
 
-## Releasing a change to the framework
+## Contributing to the framework
 
-The framework is code, and it gets the same treatment as product code:
-- Changes go through a PR to this repository, reviewed by Platform plus one team champion.
-- `sh tests/run-all.sh` must pass, on Linux and on Windows Git Bash. Any change to a hook or
-  adapter needs its test cases updated.
-- Releases get a semver tag and a CHANGELOG entry that says what changed and why.
-- Projects bump their pinned version deliberately (`aidlc sync`). CI fails if the vendored
-  `.aidlc/` differs from the pinned version.
+The framework is code, and it gets the same treatment as product code: changes go through a PR,
+`sh tests/run-all.sh` must pass on Linux and on Windows Git Bash, and each release gets a semver
+tag and a CHANGELOG entry. How to set up, where each kind of change goes, and the review rules:
+**[CONTRIBUTING.md](CONTRIBUTING.md)**.
 
 ## Documentation
 

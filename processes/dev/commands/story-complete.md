@@ -92,7 +92,7 @@ Criteria met and not met, what the review changed, what you documented, what rem
 unverified. Propose the commit (Conventional Commits, see the project's git standard):
 
 ```sh
-git commit -m "<type>(<ID>): <what changed>"
+git commit -m "<type>(<scope>): <what changed> (#<ID>)"
 ```
 
 **Do not call the story done if step 1 left any criterion unmet.** Say which one and what is left.

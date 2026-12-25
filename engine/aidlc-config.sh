@@ -45,6 +45,13 @@ aidlc_defaults() {
   AIDLC_COVERAGE_MODE="off"; AIDLC_COVERAGE_MIN="80"   # CI: line-coverage floor
   AIDLC_AI_REVIEW="off"; AIDLC_AI_REVIEW_AGENT="claude" # CI: headless AI review of the PR diff
   AIDLC_ROLE_MODE="off"; AIDLC_ARCHITECTS=""            # per-person roles (aidlc join): off | warn | enforce
+  # Git conventions (GIT-STANDARD.md). Missing keys keep the rules from before they existed:
+  # any branch prefix, and the old commit-id rule. aidlc init writes the team's defaults.
+  AIDLC_BRANCH_PREFIXES=""                             # allowed <prefix>/ list; empty = not checked
+  AIDLC_BRANCH_REQUIRE_ID="yes"                        # yes: a story, task or bug branch carries its work-item id
+  AIDLC_COMMIT_TYPES="feat fix refactor perf test docs build ci chore revert style"
+  AIDLC_COMMIT_REQUIRE_ID="feat fix refactor perf test revert"   # types that must name a work item
+  AIDLC_COMMIT_MAX="72"; AIDLC_COMMIT_PATTERN=""        # subject limit; an ERE replacing the default form
   # Guardrail switches (docs/ARCHITECTURE.md section 3). Every one defaults ON: a key missing
   # from an older aidlc.yaml must never silently switch a guardrail off.
   for _g in $AIDLC_GUARDS; do eval "AIDLC_G_$_g=on"; done
@@ -193,6 +200,12 @@ aidlc_load() {  # aidlc_load <start-dir>
   _c ai_review_agent;     case "$v" in claude|codex|gemini) AIDLC_AI_REVIEW_AGENT="$v" ;; esac
   _c role_mode;           case "$v" in off|warn|enforce) AIDLC_ROLE_MODE="$v" ;; esac
   _c architects;          AIDLC_ARCHITECTS="$v"
+  _c branch_prefixes;     AIDLC_BRANCH_PREFIXES=$(printf '%s' "$v" | tr ',' ' ')
+  _c branch_require_id;   case "$v" in yes|no) AIDLC_BRANCH_REQUIRE_ID="$v" ;; esac
+  _c commit_types;        [ -n "$v" ] && AIDLC_COMMIT_TYPES=$(printf '%s' "$v" | tr ',' ' ')
+  if _has commit_require_id; then _c commit_require_id; AIDLC_COMMIT_REQUIRE_ID=$(printf '%s' "$v" | tr ',' ' '); fi   # may be empty: no type needs one
+  _c commit_max_length;   case "$v" in [1-9][0-9]|[1-9][0-9][0-9]) AIDLC_COMMIT_MAX="$v" ;; esac
+  _c commit_pattern;      AIDLC_COMMIT_PATTERN="$v"
   for _g in $AIDLC_GUARDS; do
     _c "$_g"; case "$v" in off|false|no) eval "AIDLC_G_$_g=off" ;; esac
   done
@@ -241,6 +254,56 @@ aidlc_feature_area() {
 
 # Path of the feature document for <area>, relative to the service root.
 aidlc_feature_doc() { printf '%s' "$AIDLC_FEATURE_DOC" | sed "s|{area}|$1|g"; }
+
+# ---------------------------------------------------------------- git conventions
+# aidlc_branch_check <name> : 0 = the name follows the branch standard (or none is set), else
+# AIDLC_BRANCH_WHY says what is wrong and how to name it. The same rule at every point: the
+# agent creating a branch (bash-guard), a commit on it (pre-commit) and the pull request (CI).
+#   <prefix>/<ID>-<slug>   prefix from branch_prefixes, the id first (branch_require_id), then a
+#                          lower-case slug of words joined by hyphens. Improvements (refactor/,
+#                          docs/, test/, chore/ ...) may leave the id out; release/<version>.
+AIDLC_IMPROVEMENT_PREFIXES="refactor improve improvement chore perf style build ci test docs"
+aidlc_branch_check() {
+  AIDLC_BRANCH_WHY=""
+  _bn=${1#refs/heads/}
+  [ -n "$AIDLC_BRANCH_PREFIXES" ] || return 0
+  case "$_bn" in ""|HEAD|main|master|develop|development|trunk|dependabot/*|renovate/*|snyk-*|imgbot/*) return 0 ;; esac
+  [ "$_bn" = "${AIDLC_DEFAULT_BRANCH:-}" ] && return 0
+  _bex="feature/1234-merchant-onboarding, bugfix/1235-transaction-timeout, docs/api-reference"
+  _bp=${_bn%%/*}; _br=${_bn#*/}
+  if [ "$_bp" = "$_bn" ] || [ -z "$_br" ]; then
+    AIDLC_BRANCH_WHY="'$_bn' has no prefix. Name it <prefix>/<ID>-<slug> (e.g. $_bex). Prefixes: $AIDLC_BRANCH_PREFIXES"
+    return 1
+  fi
+  case " $AIDLC_BRANCH_PREFIXES " in
+    *" $_bp "*) ;;
+    *) AIDLC_BRANCH_WHY="'$_bp/' is not an allowed branch prefix. Use one of: $AIDLC_BRANCH_PREFIXES (branch_prefixes in aidlc.yaml), e.g. $_bex"; return 1 ;;
+  esac
+  case "$_bp" in release|releases)
+    case "$_br" in *[!a-z0-9._-]*|[!a-z0-9]*) AIDLC_BRANCH_WHY="'$_bn': a release branch is $_bp/<version>, e.g. $_bp/2.1.0"; return 1 ;; esac
+    return 0 ;;
+  esac
+  _bid=$(printf '%s\n' "$_br" | grep -o -i -E "^($AIDLC_ID_REGEX)" | head -1)
+  _bs=$_br
+  if [ -n "$_bid" ]; then
+    _bs=${_br#"$_bid"}
+    case "$_bs" in ""|-*) _bs=${_bs#-} ;; *) _bid=""; _bs=$_br ;; esac   # 2024x-... is not an id
+  fi
+  if [ -z "$_bid" ] && [ "$AIDLC_BRANCH_REQUIRE_ID" = yes ]; then
+    case " $AIDLC_IMPROVEMENT_PREFIXES " in
+      *" $_bp "*) ;;
+      *) AIDLC_BRANCH_WHY="'$_bn' names no work item. Put its id right after the prefix: $_bp/<ID>-<slug>, e.g. $_bp/1234-$(printf '%s' "$_br" | tr 'A-Z_ ' 'a-z--' | sed 's/[^a-z0-9-]//g; s/--*/-/g; s/^-//; s/-$//' | cut -c1-40)"; return 1 ;;
+    esac
+  fi
+  if [ -z "$_bs" ]; then
+    AIDLC_BRANCH_WHY="'$_bn' has no description after the id: $_bp/${_bid:-<ID>}-<slug>, e.g. $_bp/${_bid:-1234}-merchant-onboarding"; return 1
+  fi
+  case "$_bs" in
+    *[!a-z0-9-]*|-*|*-|*--*)
+      AIDLC_BRANCH_WHY="'$_bn': the description must be lower case, words joined by single hyphens (e.g. $_bp/${_bid:+$_bid-}$(printf '%s' "$_bs" | tr 'A-Z_ ' 'a-z--' | sed 's/[^a-z0-9-]//g; s/--*/-/g; s/^-//; s/-$//'))"; return 1 ;;
+  esac
+  return 0
+}
 
 # Extra protected globs from aidlc.yaml.
 aidlc_is_protected_extra() {
@@ -435,7 +498,7 @@ aidlc_export() {
     AIDLC_TRACE_TEST_GLOBS AIDLC_BUILD_CMD AIDLC_TEST_CMD AIDLC_E2E_CMD \
     AIDLC_PLANNING_DIR AIDLC_ADR_DIR AIDLC_RELEASE_DIR AIDLC_INCIDENT_DIR AIDLC_MEMORY_FILE AIDLC_CODEMAP_FILE AIDLC_CONTEXT_MODE \
     AIDLC_ADO_ORG AIDLC_ADO_PROJECT AIDLC_DEFAULT_BRANCH AIDLC_PROJECT_NAME AIDLC_STACKS AIDLC_AGENTS \
-    AIDLC_CI_PROVIDER AIDLC_P1_MIN_ACS AIDLC_READY_GATE AIDLC_PLAN_MODE AIDLC_HIGH_RISK AIDLC_DESIGN_MODE AIDLC_WORK_ITEM_MODE AIDLC_COVERAGE_MODE AIDLC_COVERAGE_MIN AIDLC_AI_REVIEW AIDLC_AI_REVIEW_AGENT AIDLC_ROLE_MODE AIDLC_ARCHITECTS AIDLC_MACHINE_LOCKS AIDLC_MIN_GATE AIDLC_MIN_SEC AIDLC_POLICY_FOUND
+    AIDLC_CI_PROVIDER AIDLC_P1_MIN_ACS AIDLC_READY_GATE AIDLC_PLAN_MODE AIDLC_HIGH_RISK AIDLC_DESIGN_MODE AIDLC_WORK_ITEM_MODE AIDLC_COVERAGE_MODE AIDLC_COVERAGE_MIN AIDLC_AI_REVIEW AIDLC_AI_REVIEW_AGENT AIDLC_ROLE_MODE AIDLC_ARCHITECTS AIDLC_BRANCH_PREFIXES AIDLC_BRANCH_REQUIRE_ID AIDLC_COMMIT_TYPES AIDLC_COMMIT_REQUIRE_ID AIDLC_COMMIT_MAX AIDLC_COMMIT_PATTERN AIDLC_MACHINE_LOCKS AIDLC_MIN_GATE AIDLC_MIN_SEC AIDLC_POLICY_FOUND
   for _g in $AIDLC_GUARDS; do export "AIDLC_G_$_g"; done
 }
 

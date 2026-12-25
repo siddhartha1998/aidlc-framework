@@ -96,6 +96,48 @@ directory that holds `aidlc.yaml`.
 Branch names are `<prefix>/<ID>-<slug>`. The prefix table is in
 [SDLC-PHASES.md §6](SDLC-PHASES.md#6-shared-vocabulary).
 
+### Git conventions: branch names and commit messages
+
+The project's branch and commit standard. `aidlc init` writes the defaults below; an architect
+(or the project lead, with the architect role) changes them by pull request, and every check
+reads the new values: the agent's shell guard, pre-commit, commit-msg and CI. A key missing
+from an older `aidlc.yaml` keeps the rule from before these settings existed.
+
+| Key | Type | Default written by init | Missing from aidlc.yaml | Read by |
+|---|---|---|---|---|
+| `branch_prefixes` | list | `feature bugfix fix hotfix refactor docs test release chore task subtask epic spike` | any prefix (not checked) | bash-guard (a branch the agent creates or renames), pre-commit (the current branch), work-item-check (CI) |
+| `branch_require_id` | `yes` · `no` | `yes` | `yes` | the same: a story, task or bug branch names its work item right after the prefix (`feature/1234-merchant-onboarding`). Improvements (`refactor/` `docs/` `test/` `chore/` `perf/` `ci/` `build/` `style/`) never need one. `no` drops the id from branch names; the gates then need the ID override (`.aaid-story`) to find a story |
+| `commit_types` | list | `feat fix refactor perf test docs build ci chore revert style` | the same | commit-msg (also run on every commit of a PR by work-item-check) |
+| `commit_require_id` | list (may be empty) | `feat fix` | `feat fix refactor perf test revert` | commit-msg: the types that must name their work item; empty = none |
+| `commit_max_length` | int | `72` | `72` | commit-msg: the subject's limit |
+| `commit_pattern` | ERE | empty | empty | commit-msg: when set, replaces the default subject form with your own. Quote it, and keep ` #` out of it (it starts a comment) |
+
+With a branch standard set, a branch is `<prefix>/<ID>-<slug>`: a prefix from the list, the id,
+then a description in lower case with words joined by single hyphens. `release/<version>`
+(`release/2.1.0`) is checked only for its form; `main`, `develop`, the default branch and
+dependency-bot branches are never checked.
+
+The default commit form is Conventional Commits with an optional scope and an optional work-item
+id at the end:
+
+```
+<type>(<scope>): <subject> (#<id>)
+feat(identity): add new feature for processing payments (#1234)
+fix: stop the Safari login redirect loop (#1235)
+docs: explain the refund flow
+```
+
+The id may also go anywhere in the message, or in a `Refs: <id>` trailer. Example of a team's
+own rules:
+
+```yaml
+branch_prefixes: feature bugfix hotfix release chore
+branch_require_id: no
+commit_types: feat fix chore docs
+commit_require_id:              # empty: no commit needs an id
+commit_pattern: '^(feat|fix|chore|docs)(\([a-z-]+\))?: [A-Z].+$'
+```
+
 ## 5. What the gates look at
 
 | Key | Type | Default | Example | Read by |
@@ -148,7 +190,7 @@ Each value is `on` or `off`, and the wizard asks about every one. A missing key 
 | `guard_security_edit` | security standard after every agent edit (fixed point 1) | post-edit | on |
 | `guard_quality` | code + security standard on the edited files at end of turn (fixed point 2) | stop | on |
 | `hook_pre_commit` | `.githooks/pre-commit`: code + security standard on staged files (fixed point 3) | git | on |
-| `hook_commit_msg` | `.githooks/commit-msg`: Conventional Commits + work-item ID | git | on |
+| `hook_commit_msg` | `.githooks/commit-msg`: the commit standard (`commit_*` keys, §4) | git | on |
 
 Example:
 
@@ -232,7 +274,7 @@ BLOCK@@*.cs@@@@LegacyCrypto\.@@Use the platform crypto service
 ## 11. A complete example
 
 ```yaml
-# aidlc.yaml - written by aidlc init 0.10.0. The agent cannot edit this file; change it by PR.
+# aidlc.yaml - written by aidlc init 0.11.0. The agent cannot edit this file; change it by PR.
 project_name: fewa-gateway
 stacks: dotnet node
 agents: claude codex cursor
@@ -252,6 +294,12 @@ coverage_mode: warn
 coverage_min: 80
 ai_review: warn
 ai_review_agent: claude
+
+branch_prefixes: feature bugfix fix hotfix refactor docs test release chore task subtask epic spike
+branch_require_id: yes
+commit_types: feat fix refactor perf test docs build ci chore revert style
+commit_require_id: feat fix
+commit_max_length: 72
 
 planning_root: .
 work_dir: docs/work

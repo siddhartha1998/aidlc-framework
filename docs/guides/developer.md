@@ -30,14 +30,14 @@ hooks when asked. On Windows you need Git for Windows; `doctor` tells you if `sh
 
 ## 2. The work-item type decides the rules
 
-The branch carries the type: `<prefix>/<ID>-<slug>`, for example `feat/12345-refund-api`. Every
+The branch carries the type: `<prefix>/<ID>-<slug>`, for example `feature/12345-refund-api`. Every
 gate reads it.
 
 | Type | Branch | Before the agent writes code | After |
 |---|---|---|---|
 | **Epic** | `epic/` | no code at all: break it into stories | — |
-| **Story / Task / Sub-Task** | `feat/` `task/` `subtask/` | `story.md` with `AC-n` criteria | feature-doc change-log |
-| **Bug** | `fix/` `hotfix/` | `bug.md` with the observed behaviour | **RCA** + feature doc |
+| **Story / Task / Sub-Task** | `feature/` `task/` `subtask/` | `story.md` with `AC-n` criteria | feature-doc change-log |
+| **Bug** | `bugfix/` `fix/` `hotfix/` | `bug.md` with the observed behaviour | **RCA** + feature doc |
 | **Improvement** | `refactor/` `chore/` `perf/` | nothing | existing feature doc brought up to date |
 | **Research** | `spike/` | `research.md` with the question | **findings**, no feature doc |
 
@@ -130,11 +130,14 @@ sentence, not a checkbox: cheap to write if you read the code, awkward if you di
 ## 6. Committing
 
 ```sh
-git commit -m "feat(12345): refund restores the balance on the original card"
+git commit -m "feat(refunds): restore the balance on the original card (#12345)"
 ```
 
-- **commit-msg** checks Conventional Commits (`feat|fix|refactor|docs|test|chore|perf|build|ci`)
-  and that the work-item ID is present. See `docs/standards/GIT-STANDARD.md`.
+- **commit-msg** checks Conventional Commits (`<type>(<scope>): <subject> (#<ID>)`) and, for the
+  types in `commit_require_id` (`feat` and `fix` by default), that the work-item ID is present.
+  See `docs/standards/GIT-STANDARD.md`.
+- **pre-commit** also checks the branch name against `branch_prefixes`. A misnamed branch is
+  renamed with `git branch -m <new-name>`.
 - **pre-commit** runs the code standard (your stacks' formatters and linters, staged files
   only) and the security standard. It refuses a staged file with unstaged edits, because the
   check would read one version while git commits another.

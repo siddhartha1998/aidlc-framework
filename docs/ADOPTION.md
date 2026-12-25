@@ -21,7 +21,7 @@ goes through the flow. Code that already exists does not get back-filled.
 Clone this framework somewhere every developer can reach, pinned to a release tag:
 
 ```sh
-git clone --depth 1 --branch v0.10.0 --sparse https://github.com/siddhartha1998/aidlc-framework.git ~/.aidlc && git -C ~/.aidlc sparse-checkout set bin engine context stacks/common
+git clone --depth 1 --branch v0.11.0 --sparse https://github.com/siddhartha1998/aidlc-framework.git ~/.aidlc && git -C ~/.aidlc sparse-checkout set bin engine context stacks/common
 ```
 
 ## 2. New project (greenfield)

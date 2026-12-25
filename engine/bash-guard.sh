@@ -371,6 +371,30 @@ analyse() {
       sub=""; for a in "$@"; do case "$a" in -c) ;; -*) ;; *=*) ;; *) sub=$(printf '%s' "$a" | tr 'A-Z' 'a-z'); break ;; esac; done
       case " $L" in *"core.hookspath"*) deny "changing core.hooksPath switches off the commit-time quality and security checks." ;; esac
       case " $L " in *" --no-verify "*) deny "--no-verify skips the pre-commit code-standards and security checks." ;; esac
+      # A branch the agent creates or renames follows the branch standard (branch_prefixes).
+      if [ -n "$AIDLC_BRANCH_PREFIXES" ]; then
+        nb=""; _ss=""; _grab=""; _pos=""; _flag=""
+        for a in "$@"; do
+          if [ -z "$_ss" ]; then case "$a" in -c|-*|*=*) ;; *) _ss=1 ;; esac; continue; fi
+          if [ -n "$_grab" ]; then nb=$a; _grab=""; continue; fi
+          case "$sub/$a" in
+            checkout/-b|checkout/-B|switch/-c|switch/-C|switch/--create|switch/--force-create|worktree/-b|worktree/-B) _grab=1 ;;
+            switch/--create=*|switch/--force-create=*) nb=${a#*=} ;;
+            branch/-m|branch/-M|branch/--move|branch/-c|branch/-C|branch/--copy) _flag=move ;;
+            branch/-d|branch/-D|branch/--delete|branch/-l|branch/--list|branch/-a|branch/-r|branch/--all|branch/--remotes|branch/-v|branch/-vv|branch/--contains*|branch/--merged*|branch/--no-merged*|branch/--show-current|branch/-u|branch/--set-upstream-to*|branch/--unset-upstream|branch/--edit-description) _flag=other ;;
+            branch/-*) ;;
+            branch/*) _pos="$_pos$US$a" ;;
+          esac
+        done
+        if [ "$sub" = branch ] && [ "$_flag" != other ] && [ -n "$_pos" ]; then
+          _pos=${_pos#"$US"}
+          if [ "$_flag" = move ]; then nb=${_pos##*"$US"}; else nb=${_pos%%"$US"*}; fi
+        fi
+        if [ -n "$nb" ] && ! aidlc_branch_check "$nb"; then
+          deny "the branch name does not follow this project's branch standard. $AIDLC_BRANCH_WHY
+Pick a name that follows it (start-work builds one from the work item) and create the branch again."
+        fi
+      fi
       case "$sub" in
         commit) case " $L " in *" -n "*) deny "git commit -n is --no-verify: it skips the pre-commit checks." ;; esac ;;
         reset)  case " $L " in *" --hard"*|*" --merge"*|*" --keep"*) deny "git reset --hard discards uncommitted work - the developer's included - with no undo." ;; esac ;;

@@ -40,11 +40,20 @@ man next to the favourite. For each one, be concrete:
   contention, unbounded collections, pagination, background work, horizontal scaling, limits.
 - **Maintainability**: does it fit the existing patterns and layering? New dependencies? How much
   code, how testable, how easy to change when the next story comes?
+- **Fit with this project**: the ADRs, the code standard, the module and layer this belongs in,
+  the helpers it should reuse (error type, logger, client, validation). An option that brings a
+  second way of doing what the codebase already does pays for it in every later story.
 - **Risk**: what it touches that others depend on; security (`high_risk_paths`, input handling,
   secrets); migrations and backward compatibility.
 
 Then choose. Prefer the simplest option that meets the criteria **and** holds up at the expected
-scale: not the cleverest, and not the quickest to type. Say what the choice trades away. A decision
+scale: not the cleverest, and not the quickest to type. Say what the choice trades away.
+
+Before you show it, review it as a principal engineer on this team would (the `coding-discipline`
+skill, section 5): Is this where the codebase would put it? Is any part speculative, there "in
+case"? Would it survive 10x the data and the load without a rewrite? Is a business rule
+duplicated, a public contract broken, an error swallowed? Can it be rolled back? Fix the plan
+until the answer is one you would defend in a design review. A decision
 that outlives this change (a new dependency, a schema, a public contract) also needs an ADR: say
 so, and suggest `/write-adr`.
 

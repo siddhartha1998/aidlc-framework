@@ -59,6 +59,8 @@ section "plan gate: plan before code, approved by the person's prompt, only the 
 run sh "$FW/tests/run-plan-gate.sh" "$FW"
 section "pull-request checks: work item + commits + developer sign-off, architects in CI, CODEOWNERS"
 run sh "$FW/tests/run-ci-checks.sh" "$FW"
+section "git conventions: branch names (agent, pre-commit, CI) and commit messages, from aidlc.yaml"
+run sh "$FW/tests/run-git-standard.sh" "$FW"
 section "already set up: init re-run keeps the setup, aidlc join for teammates"
 run sh "$FW/tests/run-join.sh" "$FW"
 section "roles: per person, by file kind and workflow; pre-commit role check; aidlc role / join"

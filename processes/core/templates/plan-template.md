@@ -34,6 +34,7 @@ you would defend. For each, be concrete - "O(n) per request over all orders" bea
 - **Performance**: <cost per call: time and space complexity, queries, I/O, allocations on the hot path>
 - **Scalability**: <what happens at 10x the data, the users, the concurrency; horizontal scaling; limits>
 - **Maintainability**: <fits the existing patterns? new dependencies? how much code, how testable>
+- **Fit with this project**: <the layer/module it belongs in, the ADRs and helpers it follows or reuses>
 - **Risk**: <what can go wrong, what it touches that others depend on>
 
 ### Option B — <name>
@@ -42,13 +43,16 @@ you would defend. For each, be concrete - "O(n) per request over all orders" bea
 - **Performance**: <...>
 - **Scalability**: <...>
 - **Maintainability**: <...>
+- **Fit with this project**: <...>
 - **Risk**: <...>
 
 ## 3. Chosen approach and why
 
 <Which option, and why it beats the others for THIS change: the trade-off accepted and what it
-buys. The design decisions that follow from it (data structures, indexes, caching, async or not,
-error handling). A decision that outlives this change belongs in an ADR (/write-adr).>
+buys. The design decisions that follow from it: where the code lives (layer, module), what it
+reuses, data structures and indexes, caching, async or not, error handling and logging, public
+contracts and their compatibility. A decision that outlives this change belongs in an ADR
+(/write-adr).>
 
 ## 4. Files to change
 

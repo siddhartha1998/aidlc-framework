@@ -117,12 +117,13 @@ walks the bottom half (AC → TC → test code). They run in `/trace-check`, `/q
 | Type | Branch | Needs before code | Owes afterwards |
 |---|---|---|---|
 | Epic | `epic/` | — no code at all | — |
-| Story / Task / Sub-Task | `feat/` `task/` `subtask/` | `story.md` with `AC-n` | feature-doc change-log |
-| Bug | `fix/` `hotfix/` | `bug.md` with observed behaviour | RCA + feature doc |
-| Improvement | `refactor/` `chore/` `perf/` | nothing | existing doc updated |
+| Story / Task / Sub-Task | `feature/` `task/` `subtask/` | `story.md` with `AC-n` | feature-doc change-log |
+| Bug | `bugfix/` `fix/` `hotfix/` | `bug.md` with observed behaviour | RCA + feature doc |
+| Improvement | `refactor/` `docs/` `test/` `chore/` | nothing | existing doc updated |
 | Research | `spike/` | `research.md` with the question | findings |
 
-Branch name: `<prefix>/<ID>-<slug>`, e.g. `feat/12345-refund-api`, `fix/BUG-0007-safari-login`.
+Branch name: `<prefix>/<ID>-<slug>`, e.g. `feature/12345-refund-api`, `bugfix/BUG-0007-safari-login`.
+The allowed prefixes are `branch_prefixes` in `aidlc.yaml` ([CONFIGURATION.md §4](CONFIGURATION.md#4-work-items-and-branches)).
 
 **Status** — Azure DevOps owns the work-item state. The repository owns the *decisions* (stories,
 criteria, ADRs, test plans). Do not keep a second status tracker in the repo: two trackers

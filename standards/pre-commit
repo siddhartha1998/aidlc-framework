@@ -1,5 +1,5 @@
 #!/bin/sh
-# iMark AIDLC pre-commit — fixed point 3 of 4 for the code and security standards.
+# aidlc pre-commit — fixed point 3 of 4 for the code and security standards.
 # Installed by `aidlc init`. Activate once per clone:  git config core.hooksPath .githooks
 #
 # Code QUALITY only: formatting, linting, security - for every language this repository uses
@@ -41,6 +41,9 @@ if [ -n "$CODE" ]; then
     FAILED=1
   }
 fi
+
+# --- branch name: the branch standard (branch_prefixes in aidlc.yaml), for people and agents alike ---
+[ -f "$H/branch-check.sh" ] && { sh "$H/branch-check.sh" || FAILED=1; }
 
 # --- roles: what this person may commit (aidlc.yaml role_mode; aidlc join chooses the role) ---
 [ -f "$H/role-check.sh" ] && { sh "$H/role-check.sh" --staged || FAILED=1; }

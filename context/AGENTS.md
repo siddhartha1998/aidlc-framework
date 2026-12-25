@@ -23,7 +23,8 @@ The exact commands, paths and thresholds live in `aidlc.yaml`. Read it rather th
 ## Rules that are not negotiable
 
 1. **No acceptance criteria, no generated code.** Before writing source for a story or task,
-   read `<work_dir>/<ID>/story.md`. The ID comes from the branch `<type>/<ID>-<slug>`. Build
+   read `<work_dir>/<ID>/story.md`. The ID comes from the branch `<prefix>/<ID>-<slug>` (prefixes:
+   `branch_prefixes` in `aidlc.yaml`; create branches with `start-work`). Build
    against its `AC-n` criteria and its edge-case table. For a bug, read `bug.md` (the symptom)
    first. If the description is missing, offer to draft it with the person; never invent
    criteria to get past the gate.
@@ -65,6 +66,10 @@ The exact commands, paths and thresholds live in `aidlc.yaml`. Read it rather th
 - **Checkable goals.** Once the plan is approved, a failing test first (`<ID>:AC-n`, or one
   reproducing the bug), then the fix.
 - **State what you did not verify.** "Builds clean" is not "works": end with a *Not verified* list.
+- **Write it as a principal engineer would sign it.** Fit the existing layers and helpers; one
+  responsibility per unit; a business rule in one place; no N+1 or unbounded reads; timeouts and
+  idempotent retries; validate at the boundary, never swallow errors; no copy-paste, magic values
+  or speculative code.
 
 ## Working economically
 

@@ -23,43 +23,72 @@ Default branch: **`{{DEFAULT_BRANCH}}`**. Stacks: {{STACKS}}. AI agents in use: 
 <prefix>/<ID>-<slug>          e.g.  {{BRANCH_EXAMPLE}}
 ```
 
-The prefix is not cosmetic. The AI guardrails read it to decide which rules apply. The ID (for
+Use descriptive, lower-case names, words separated by hyphens, that say what the branch is for.
+The prefix is not cosmetic: the AI guardrails read it to decide which rules apply. The ID (for
 example `{{ID_EXAMPLE}}`) links the branch to its work item and its story file.
 
-| Work-item type | Prefix | Synonyms accepted |
-|---|---|---|
-| Epic | `epic/` | — (no code on an epic branch) |
-| Story | `feat/` | `feature/` `story/` |
-| Task | `task/` | — |
-| Sub-Task | `subtask/` | `sub-task/` |
-| Bug | `fix/` | `bug/` `bugfix/` `hotfix/` `defect/` |
-| Research / spike | `spike/` | `research/` `poc/` |
-| Improvement | `refactor/` | `improve/` `chore/` `perf/` `style/` `build/` `ci/` `test/` `docs/` |
+| Prefix | Example | Work-item type | Needs the ID |
+|---|---|---|---|
+| `feature/` | `feature/{{ID_EXAMPLE}}-merchant-onboarding` | Story | yes |
+| `bugfix/` | `bugfix/{{ID_EXAMPLE}}-transaction-timeout` | Bug | yes |
+| `fix/` | `fix/{{ID_EXAMPLE}}-idempotency-validation` | Bug | yes |
+| `hotfix/` | `hotfix/{{ID_EXAMPLE}}-payment-routing-failure` | Bug (urgent) | yes |
+| `refactor/` | `refactor/database-layer` | Improvement | optional |
+| `docs/` | `docs/api-reference` | Improvement | optional |
+| `test/` | `test/terminal-registration` | Improvement | optional |
+| `release/` | `release/2.1.0` | Release | no (a version) |
+| `chore/` | `chore/update-dependencies` | Improvement | optional |
+| `task/` · `subtask/` | `task/{{ID_EXAMPLE}}-seed-reference-data` | Task / Sub-Task | yes |
+| `epic/` | `epic/{{ID_EXAMPLE}}-billing` | Epic (no code) | yes |
+| `spike/` | `spike/{{ID_EXAMPLE}}-queue-options` | Research | yes |
 
-Slug: lower case, words separated by hyphens, about 40 characters at most, and only the words
-that distinguish this work from its siblings (`fix/{{ID_EXAMPLE}}-safari-login-loop`, not
-`fix/{{ID_EXAMPLE}}-fix-the-bug-where-login-loops-on-safari`). An unrecognised prefix gets the
-strictest rules.
+- **Slug:** lower case, words joined by single hyphens, about 40 characters at most, and only the
+  words that distinguish this work from its siblings (`bugfix/{{ID_EXAMPLE}}-safari-login-loop`,
+  not `bugfix/{{ID_EXAMPLE}}-fix-the-bug-where-login-loops-on-safari`).
+- `{{DEFAULT_BRANCH}}`, `develop` and dependency-bot branches are not checked.
+
+**Where it is enforced:** an AI agent cannot create or rename a branch that breaks this rule; the
+pre-commit hook refuses a commit on a misnamed branch (rename it with `git branch -m <new-name>`);
+and CI checks the pull request's source branch (`work_item_mode`).
+
+**Changing the rule:** the allowed prefixes are `branch_prefixes` in `aidlc.yaml`, and
+`branch_require_id: no` drops the ID from story and bug branches. An architect changes them by pull
+request, together with this section.
 
 ## 3. Commit messages — Conventional Commits with the work-item ID
 
 ```
-<type>(<ID>): <imperative summary, ≤ 72 chars, no trailing period>
+<type>(<scope>): <subject> (#<ID>)
 
 <body: what changed in behaviour, and WHY - wrapped at 72>
 
 <footer: Refs/Fixes, BREAKING CHANGE:, Co-authored-by:>
 ```
 
+Examples:
+
+```
+feat(identity): add new feature for processing payments (#{{ID_EXAMPLE}})
+fix(payments): stop double capture on retry (#{{ID_EXAMPLE}})
+docs: explain the refund flow
+```
+
 - **type**: one of `feat` · `fix` · `refactor` · `perf` · `test` · `docs` · `build` · `ci` ·
-  `chore` · `style` · `revert`
-- **ID**: the work item, e.g. `feat({{ID_EXAMPLE}}): refund restores the original card balance`.
-- Breaking changes: `feat({{ID_EXAMPLE}})!: …` plus a `BREAKING CHANGE:` footer.
+  `chore` · `revert` · `style` (`commit_types`).
+- **scope** (optional): the module or area, in lower case: `identity`, `payments`, `api`.
+- **subject**: imperative, at most 72 characters in all (`commit_max_length`), no trailing period.
+- **(#ID)** (optional in the form): the work item. `feat` and `fix` commits must name one
+  (`commit_require_id`): at the end of the subject, anywhere in the message, or as a
+  `Refs: {{ID_EXAMPLE}}` trailer.
+- Breaking changes: `feat(api)!: …` plus a `BREAKING CHANGE:` footer.
 - Merge commits and `git revert` messages are accepted as generated.
 
 `.githooks/commit-msg` enforces the format and the ID (when `hook_commit_msg: on`), and CI checks
-every commit of the pull request again (`work_item_mode`), so `--no-verify` does not get past it. One
-logical change per commit; don't bundle a refactor into a feature commit.
+every commit of the pull request again (`work_item_mode`), so `--no-verify` does not get past it.
+One logical change per commit; don't bundle a refactor into a feature commit.
+
+**Changing the rule:** `commit_types`, `commit_require_id`, `commit_max_length` and, for a
+completely different form, `commit_pattern` (a regular expression for the subject) in `aidlc.yaml`.
 
 ## 4. Pull requests
 

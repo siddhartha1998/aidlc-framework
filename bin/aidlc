@@ -702,7 +702,7 @@ cmd_init() {
 
   # ================================================================ 7. standards
   step "Git, code and security standards"
-  ask_yn STD_GIT "Git standard? (docs/standards/GIT-STANDARD.md, commit-msg hook, PR template)" "$(pyn standard_git yes)" "Branch naming <type>/<ID>-<slug>, Conventional Commits with the work-item id, review rules."
+  ask_yn STD_GIT "Git standard? (docs/standards/GIT-STANDARD.md, CONTRIBUTING.md, commit-msg hook, PR template)" "$(pyn standard_git yes)" "Branch naming feature/<ID>-<slug> (prefixes in aidlc.yaml), Conventional Commits with the work-item id, review rules."
   ask_yn STD_CODE "Code standard? (CODE-STANDARD.md with a section per stack, .editorconfig, linter/formatter configs)" "$(pyn standard_code yes)"
   ask_yn STD_SEC "Security standard? (SECURITY-STANDARD.md, project security rules, secret scanning)" "$(pyn standard_security yes)"
   H_PRE=off; { [ "$STD_CODE" = on ] || [ "$STD_SEC" = on ]; } && ask_yn H_PRE "Pre-commit hook enforcing the code/security standard for everyone?" "$(pyn hook_pre_commit yes)"
@@ -733,7 +733,7 @@ cmd_init() {
   if [ "$PRIOR" = yes ] && ! changed IDS && [ -n "$(yget "$R" id_regex)" ]; then IDRE=$(yget "$R" id_regex); SHAPE=$(pv id_shape_types "$SHAPE"); fi
   if [ "$IN_WS" = on ] || [ "$LAYOUT" = workspace ]; then WORK="aaid_artifacts/implementation"; TPLS="aaid_artifacts/templates"; PLAN="aaid_artifacts/planning"
   else WORK="docs/work"; TPLS="docs/templates"; PLAN="docs/planning"; fi
-  P_PROJECT=$PROJECT; P_AGENTS=$AGENTS; P_BRANCH=$BRANCH; P_BRANCH_EXAMPLE="feat/$P_ID_EXAMPLE-refund-api"
+  P_PROJECT=$PROJECT; P_AGENTS=$AGENTS; P_BRANCH=$BRANCH; P_BRANCH_EXAMPLE="feature/$P_ID_EXAMPLE-refund-api"
   TMPD=$(mktemp -d 2>/dev/null || echo "${TMPDIR:-/tmp}/aidlc-init-$$"); mkdir -p "$TMPD"
   P_SECTIONS_FILE="$TMPD/sections"; P_WF_INDEX_FILE="$TMPD/wfindex"; P_GUARDS_FILE="$TMPD/guards"
   : > "$P_SECTIONS_FILE"; : > "$P_WF_INDEX_FILE"; : > "$P_GUARDS_FILE"
@@ -832,8 +832,8 @@ generate_repo() {
   PARTS_LINE=""; [ "$STRUCTURE" = combined ] && [ "$G_PART" -eq 0 ] && PARTS_LINE="parts: $(i=1; while [ $i -le $NPARTS ]; do printf '%s=%s ' "$(pget DIR $i)" "$(pget ROLE $i)"; i=$((i+1)); done | sed 's/ $//')"
 
   # ---- aidlc.yaml
-  write_new "$G/aidlc.yaml" "# aidlc.yaml - settings for the iMark AIDLC framework ($VERSION). Generated defaults: edit them.
-# Docs: imark-aidlc/docs/CONFIGURATION.md. The AI agent cannot edit this file; people change it by PR.
+  write_new "$G/aidlc.yaml" "# aidlc.yaml - settings for the aidlc framework ($VERSION). Generated defaults: edit them.
+# Docs: aidlc docs/CONFIGURATION.md. The AI agent cannot edit this file; people change it by PR.
 project_name: $PROJECT
 structure: $STRUCTURE
 layout: $LAYOUT
@@ -914,9 +914,22 @@ codemap_file: docs/codemap.md     # where things are in the code (/map-codebase 
 # nothing changed - saves tokens) or full (in full on every prompt).
 context_mode: compact
 
-# Work items: branch <type>/<ID>-<slug>, e.g. $P_BRANCH_EXAMPLE
+# Work items: branch <prefix>/<ID>-<slug>, e.g. $P_BRANCH_EXAMPLE
 id_regex: $IDRE
 id_shape_types: $SHAPE
+
+# Git conventions (docs/standards/GIT-STANDARD.md), checked when the agent creates a branch, at
+# pre-commit, by commit-msg and in CI. An architect changes them by PR; empty branch_prefixes =
+# branch names not checked. branch_require_id: yes = story/task/bug branches carry their id
+# (refactor/ docs/ test/ chore/ ... never need one). Commits: <type>(<scope>): <subject> (#<id>);
+# commit_require_id = the types that must name a work item (empty = none). commit_pattern: an
+# optional regular expression for the subject that replaces this form.
+branch_prefixes: $([ "$STD_GIT" = on ] && echo "feature bugfix fix hotfix refactor docs test release chore task subtask epic spike")
+branch_require_id: yes
+commit_types: feat fix refactor perf test docs build ci chore revert style
+commit_require_id: feat fix
+commit_max_length: 72
+commit_pattern:
 
 # Tracker and repository: where work items and PRs live, and how agents reach them
 # (cli | mcp | both | none). Each person signs in with their own account: aidlc connect.
@@ -1025,6 +1038,8 @@ p1_min_acs: $P1_MIN" || { [ "$PRIOR" = yes ] && yaml_writeback "$G" "$KIND" "$G_
   build_sections "$G_PART" > "$P_SECTIONS_FILE"
   guards_table > "$P_GUARDS_FILE"
   [ "$STD_GIT" = on ]  && [ -f "$FW/standards/git/GIT-STANDARD.md" ]      && { render_new "$FW/standards/git/GIT-STANDARD.md" "$G/docs/standards/GIT-STANDARD.md" || true; }
+  # How to contribute, at each repository's root (generate_repo runs per repository); never overwritten.
+  [ "$STD_GIT" = on ] && [ -f "$FW/standards/git/CONTRIBUTING.md" ] && { render_new "$FW/standards/git/CONTRIBUTING.md" "$G/CONTRIBUTING.md" || true; }
   [ "$STD_SEC" = on ]  && [ -f "$FW/standards/security/SECURITY-STANDARD.md" ] && { render_new "$FW/standards/security/SECURITY-STANDARD.md" "$G/docs/standards/SECURITY-STANDARD.md" || true; }
   if [ "$STD_CODE" = on ] && [ "$KIND" != planning ]; then
     [ -f "$FW/standards/code/CODE-STANDARD.md" ] && { render_new "$FW/standards/code/CODE-STANDARD.md" "$G/docs/standards/CODE-STANDARD.md" || true; }
@@ -1229,19 +1244,36 @@ gen_git_hooks() {  # gen_git_hooks <repo> <kind>
           | grep -v -E "$([ "$STD_SEC" = on ] && echo '^$^' || echo 'security-check\.sh')" > "$P"; chmod +x "$P"; add "$P"
       fi
     elif grep -q -E '\.aidlc/hooks|iMark AIDLC' "$P"; then
-      if grep -q 'role-check' "$P" || [ "$ROLES" = off ]; then ok "$P already runs the AIDLC standards"
-      else
-        [ "$DRY" = no ] && awk '/security-check\.sh --staged/ && !d { print "[ -f \"$H/role-check.sh\" ] && { sh \"$H/role-check.sh\" --staged || FAILED=1; }"; d=1 } { print }' "$P" > "$P.tmp" && mv "$P.tmp" "$P" && chmod +x "$P"
-        grep -q 'H=\.aidlc/hooks' "$P" 2>/dev/null || { [ "$DRY" = no ] && sed -i.bak 's#\$H/role-check\.sh#.aidlc/hooks/role-check.sh#g' "$P" && rm -f "$P.bak"; }
-        add "$P: role check added (review the diff)"
-      fi
+      # An existing AIDLC pre-commit gains the checks added since it was written (review the diff).
+      _pa=""
+      for _pc in role branch; do
+        grep -q "$_pc-check" "$P" && continue
+        [ "$_pc" = role ] && [ "$ROLES" = off ] && continue
+        _arg=""; [ "$_pc" = role ] && _arg=" --staged"
+        [ "$DRY" = no ] && awk -v l="[ -f \"\$H/$_pc-check.sh\" ] && { sh \"\$H/$_pc-check.sh\"$_arg || FAILED=1; }" '/security-check\.sh"? --staged/ && !d { print l; d=1 } /^exit/ && !d { print l; d=1 } { print }' "$P" > "$P.tmp" && mv "$P.tmp" "$P" && chmod +x "$P"
+        grep -q 'H=\.aidlc/hooks' "$P" 2>/dev/null || { [ "$DRY" = no ] && sed -i.bak "s#\\\$H/$_pc-check\\.sh#.aidlc/hooks/$_pc-check.sh#g" "$P" && rm -f "$P.bak"; }
+        _pa="${_pa:+$_pa and }$_pc check"
+      done
+      if [ -n "$_pa" ]; then add "$P: $_pa added (review the diff)"; else ok "$P already runs the AIDLC standards"; fi
     else
       [ "$DRY" = no ] && awk 'BEGIN{ins=0} /^[[:space:]]*exit[[:space:]]/ && !ins { print "# --- iMark AIDLC: code + security standard, fixed point 3 of 4 ---"; print "sh .aidlc/hooks/code-standard.sh --staged || FAILED=1"; print "sh .aidlc/hooks/security-check.sh --staged || FAILED=1"; print ""; ins=1 } { print } END{ if(!ins){ print ""; print "# --- iMark AIDLC: code + security standard, fixed point 3 of 4 ---"; print "sh .aidlc/hooks/code-standard.sh --staged || exit 1"; print "sh .aidlc/hooks/security-check.sh --staged || exit 1" } }' "$P" > "$P.tmp" && mv "$P.tmp" "$P"
       add "$P: AIDLC standards inserted (review the diff)"
     fi
   fi
   if [ "$H_MSG" = on ] && [ -f "$FW/standards/git/commit-msg" ]; then
-    copy_new "$FW/standards/git/commit-msg" "$G2/.githooks/commit-msg" && [ "$DRY" = no ] && chmod +x "$G2/.githooks/commit-msg" || true
+    C="$G2/.githooks/commit-msg"
+    if [ -f "$C" ] && ! grep -q 'commit_types' "$C"; then
+      # Written before the commit_* settings (0.11). Unchanged since: replace it so it reads them.
+      # Edited by the team: propose the new one beside it instead.
+      if [ "$(sha "$C")" = d3bd91041948b5e8 ]; then
+        [ "$DRY" = no ] && cp "$FW/standards/git/commit-msg" "$C" && chmod +x "$C"
+        add "$C: updated - it now reads the commit_* settings in aidlc.yaml"
+      else
+        write_new "$C.aidlc-proposed" "$(cat "$FW/standards/git/commit-msg")" >/dev/null && warn "$C was edited by hand - merge $C.aidlc-proposed (it reads the commit_* settings in aidlc.yaml)"
+      fi
+    else
+      copy_new "$FW/standards/git/commit-msg" "$C" && [ "$DRY" = no ] && chmod +x "$C" || true
+    fi
   fi
   if [ "$H_PRE" = on ] || [ "$H_MSG" = on ]; then
     hp=$(git -C "$G2" config core.hooksPath 2>/dev/null || true)
@@ -1616,6 +1648,7 @@ engine_files() {
   yon "$1" guard_quality        && E="$E quality-gate.sh code-standard.sh security-check.sh"
   { yon "$1" guard_security_edit || yon "$1" standard_security || yon "$1" hook_pre_commit; } && E="$E security-check.sh"
   { yon "$1" standard_code || yon "$1" hook_pre_commit; } && E="$E code-standard.sh"
+  yon "$1" hook_pre_commit      && E="$E branch-check.sh"
   { yon "$1" process_qa || yon "$1" process_ba; } && E="$E trace-check.sh"
   yon "$1" process_ba           && E="$E extract-text.sh"
   yon "$1" process_dev          && E="$E doc-check.sh"
