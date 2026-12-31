@@ -135,14 +135,14 @@ grepf "approval audited"                   'plan-approved: PAY-1'        "$R/.gi
 check "listed file -> allowed"             EMPTY                         "$(edit "$SRC")"
 check "file under a listed folder -> allowed" EMPTY                      "$(edit "$R/src/orders/Line.cs")"
 check "unlisted file -> deny"              'not in the approved plan'    "$(edit "$R/src/Other.cs")"
-check "prompt reminder: approved"          'Plan approved by Dana Dev'   "$(prompt 'go ahead')"
+check "prompt reminder: approved"          'Plan approved by Dana Dev'   "$(prompt 'implement it')"
 check "case and wording: Approve the plan" 'approved the implementation plan' "$(prompt 'Approve the plan, looks good')"
 check "a sentence mentioning approval is not one" '!approved the implementation plan' "$(prompt 'can you explain how to approve plan files?')"
 
 # ================================================================ 4. a changed plan withdraws the approval
 sleep 1; sed -i.bak 's/^Revert the commit; no migration.$/Revert the commit; a migration adds an index./' "$PLAN"
 check "changed plan -> stale"              'changed after it was approved' "$(edit "$SRC")"
-check "stale reminder on the prompt"       'changed after'               "$(prompt 'continue')"
+check "stale reminder on the prompt"       'changed after'               "$(prompt 'continue to implement it')"
 prompt 'approve plan' >/dev/null
 check "re-approved -> allowed"             EMPTY                         "$(edit "$SRC")"
 write_plan "src/Other.cs"

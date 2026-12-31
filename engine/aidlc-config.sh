@@ -200,10 +200,10 @@ aidlc_load() {  # aidlc_load <start-dir>
   _c ai_review_agent;     case "$v" in claude|codex|gemini) AIDLC_AI_REVIEW_AGENT="$v" ;; esac
   _c role_mode;           case "$v" in off|warn|enforce) AIDLC_ROLE_MODE="$v" ;; esac
   _c architects;          AIDLC_ARCHITECTS="$v"
-  _c branch_prefixes;     AIDLC_BRANCH_PREFIXES=$(printf '%s' "$v" | tr ',' ' ')
+  _c branch_prefixes;     _commas; AIDLC_BRANCH_PREFIXES="$v"
   _c branch_require_id;   case "$v" in yes|no) AIDLC_BRANCH_REQUIRE_ID="$v" ;; esac
-  _c commit_types;        [ -n "$v" ] && AIDLC_COMMIT_TYPES=$(printf '%s' "$v" | tr ',' ' ')
-  if _has commit_require_id; then _c commit_require_id; AIDLC_COMMIT_REQUIRE_ID=$(printf '%s' "$v" | tr ',' ' '); fi   # may be empty: no type needs one
+  _c commit_types;        [ -n "$v" ] && { _commas; AIDLC_COMMIT_TYPES="$v"; }
+  if _has commit_require_id; then _c commit_require_id; _commas; AIDLC_COMMIT_REQUIRE_ID="$v"; fi   # may be empty: no type needs one
   _c commit_max_length;   case "$v" in [1-9][0-9]|[1-9][0-9][0-9]) AIDLC_COMMIT_MAX="$v" ;; esac
   _c commit_pattern;      AIDLC_COMMIT_PATTERN="$v"
   for _g in $AIDLC_GUARDS; do
@@ -219,6 +219,25 @@ aidlc_load() {  # aidlc_load <start-dir>
   return 0
 }
 _AC_KEYS=""
+
+# ---------------------------------------------------------------- built-in stand-ins for small tools
+# Each process costs 30-200 ms on Windows, and the gates run on every edit.
+aidlc_up() { case "$1" in */*) UP=${1%/*}; [ -n "$UP" ] || UP=/ ;; *) UP=. ;; esac; }   # UP = dirname
+aidlc_branch() {  # aidlc_branch <repo root> : BRANCH (read from .git/HEAD; git for a worktree)
+  BRANCH=""; _h=""
+  if [ -f "$1/.git/HEAD" ]; then IFS= read -r _h < "$1/.git/HEAD"; fi
+  case "$_h" in
+    "ref: refs/heads/"*) BRANCH=${_h#ref: refs/heads/}; case "$BRANCH" in *[[:cntrl:]]) BRANCH=${BRANCH%?} ;; esac ;;
+    *) BRANCH=$(git -C "$1" symbolic-ref --short HEAD 2>/dev/null || git -C "$1" rev-parse --abbrev-ref HEAD 2>/dev/null || echo "") ;;
+  esac
+}
+aidlc_id_in() {  # aidlc_id_in <text> : ID, the first work-item id in it, upper case
+  ID=$(printf '%s\n' "$1" | grep -o -E -i "${AIDLC_ID_REGEX:-[A-Za-z]+-[0-9]+(-[0-9]+)*}")
+  ID=${ID%%"
+"*}
+  case "$ID" in *[a-z]*) ID=$(printf '%s' "$ID" | tr 'a-z' 'A-Z') ;; esac
+}
+_commas() { case "$v" in *,*) v=$(printf '%s' "$v" | tr ',' ' ') ;; esac; }
 
 # Kept for callers outside the hooks (bin/aidlc, older scripts): one key, read directly.
 _aidlc_get() {  # _aidlc_get <file> <key>
@@ -236,8 +255,8 @@ aidlc_resolve_root() {  # aidlc_resolve_root <found-by-walk-or-empty>
 # ---------------------------------------------------------------- helpers
 # Is <path> a source file by this project's definition?
 aidlc_is_source() {
-  ext=$(printf '%s' "${1##*.}" | tr 'A-Z' 'a-z')
-  case "$1" in *.*) ;; *) return 1 ;; esac
+  case "$1" in *.*) ext=${1##*.} ;; *) return 1 ;; esac
+  case "$ext" in *[A-Z]*) ext=$(printf '%s' "$ext" | tr 'A-Z' 'a-z') ;; esac
   for e in $AIDLC_SOURCE_EXT; do [ "$ext" = "$e" ] && return 0; done
   return 1
 }

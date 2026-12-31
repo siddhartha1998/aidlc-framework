@@ -680,9 +680,9 @@ cmd_init() {
   ask_yn G_STORY "No acceptance criteria -> no AI-generated code?" "$(pyn guard_story "$D_STORY")" "The agent cannot write source until the work item's story/bug/spike exists. People typing code are never blocked."
   G_READY=off
   [ "$G_STORY" = on ] && ask_yn G_READY "Ready gate: code only for a story reviewed READY?" "$(pyn ready_gate "$([ "$PROC_BA" = on ] && echo yes || echo no)")" "The story's Readiness row becomes ready only on a READY verdict from review-artifact."
-  ask_yn G_PCTX "Restate the current work item's rules on every prompt?" "$(pyn guard_prompt_context yes)"
+  ask_yn G_PCTX "Restate the current work item's rules when a prompt asks for code?" "$(pyn guard_prompt_context yes)" "Only then: a greeting, a question or a document request is not checked."
   G_DOC=off; [ -n "$FEAT" ] && ask_yn G_DOC "Feature document owed before the agent's turn ends?" "$(pyn guard_doc yes)"
-  ask_yn G_SEC "Security check after every agent edit?" "$(pyn guard_security_edit yes)" "Secrets, keys, weak crypto, injection patterns - caught the moment the agent writes them."
+  ask_yn G_SEC "Security check on what the agent edited, at the end of its turn?" "$(pyn guard_security_edit yes)" "Secrets, keys, weak crypto, injection patterns - the agent fixes them before it says it is done."
   ask_yn G_QUAL "Code + security standard at the end of the agent's turn?" "$(pyn guard_quality yes)" "Formatter, linter and security check on what the agent touched, before it says it is done."
   ask_choice GATE "Process gate mode: observe (log only), warn (ask), enforce (refuse)" "$(pv gate_mode "$([ "$MODE" = existing ] && echo observe || echo enforce)")" observe warn enforce
   G_PLAN=off
@@ -1646,6 +1646,7 @@ engine_files() {
   yon "$1" guard_prompt_context && E="$E prompt-gate.sh"
   [ "$(yget "$1" guard_doc)" = on ] && E="$E doc-stop-gate.sh doc-check.sh"
   yon "$1" guard_quality        && E="$E quality-gate.sh code-standard.sh security-check.sh"
+  yon "$1" guard_security_edit  && E="$E quality-gate.sh"   # runs the scan at the end of the turn
   { yon "$1" guard_security_edit || yon "$1" standard_security || yon "$1" hook_pre_commit; } && E="$E security-check.sh"
   { yon "$1" standard_code || yon "$1" hook_pre_commit; } && E="$E code-standard.sh"
   yon "$1" hook_pre_commit      && E="$E branch-check.sh"

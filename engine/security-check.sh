@@ -1,7 +1,8 @@
 #!/bin/sh
 # security-check.sh — ONE security ruleset, run at every fixed point:
 #
-#   1. after each agent edit          PostToolUse hook       (this file, stdin = hook payload)
+#   1. the agent's edits              end of its turn, with 2 (guard_security_edit); after each edit
+#                                     only without a git repository (stdin = hook payload)
 #   2. at the end of the agent's turn quality-gate.sh        security-check.sh --files <...>
 #   3. at commit                      .githooks/pre-commit   security-check.sh --staged
 #   4. at pull request                azure-pipelines.yml    security-check.sh --diff origin/<target>
@@ -120,6 +121,26 @@ scan_file() {
     *.png|*.jpg|*.jpeg|*.gif|*.ico|*.pdf|*.zip|*.dll|*.exe|*.woff*|*.ttf|*.lock|*package-lock.json) return 0 ;;
   esac
   grep -I -q . "$f" 2>/dev/null || return 0   # binary or empty
+  # Most files match no rule. One grep per case-sensitivity over every rule of this file type says
+  # so; only a hit (or a grep error, e.g. a bad project rule) goes on to the rule-by-rule scan
+  # that names the rule and the lines.
+  set --; _ci=""
+  while IFS= read -r rule; do
+    [ -n "$rule" ] || continue
+    r=${rule#*@@}; globs=${r%%@@*}; r=${r#*@@}; flags=${r%%@@*}; r=${r#*@@}; re=${r%%@@*}
+    glob_match "$f" "$globs" || continue
+    case "$flags" in
+      *i*) _ci="$_ci${_ci:+
+}$re" ;;
+      *) set -- "$@" -e "$re" ;;
+    esac
+  done <<EOF
+$RULES
+EOF
+  _hit=no
+  if [ $# -gt 0 ]; then grep -q -E "$@" "$f" 2>/dev/null; [ $? -eq 1 ] || _hit=yes; fi
+  if [ $_hit = no ] && [ -n "$_ci" ]; then grep -q -i -E -e "$_ci" "$f" 2>/dev/null; [ $? -eq 1 ] || _hit=yes; fi
+  [ $_hit = yes ] || return 0
   while IFS= read -r rule; do
     [ -n "$rule" ] || continue
     sev=${rule%%@@*};   r=${rule#*@@}

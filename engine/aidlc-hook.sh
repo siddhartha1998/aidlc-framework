@@ -16,7 +16,6 @@ set -u
 AGENT=${1:-claude}; EVENT=${2:-}
 export AIDLC_AGENT="$AGENT"   # prompt-gate.sh writes the next commands the way this agent runs them
 case "$0" in */*) HOOKDIR=${0%/*} ;; *) HOOKDIR=. ;; esac
-RAW=$(cat)
 . "$HOOKDIR/aidlc-config.sh"
 
 # Process start-up is the whole cost of a hook (30-400 ms each on Windows, depending on the
@@ -24,9 +23,9 @@ RAW=$(cat)
 # shell built-ins. Add a process to this file only with a reason.
 
 # ---------------------------------------------------------------- JSON helpers (for script output)
-# jf <key> [json] : the first STRING value of "key", unescaped.
+# jf <key> <json> : the first STRING value of "key", unescaped.
 jf() {
-  printf '%s' "${2-$RAW}" | awk -v key="\"$1\"" '
+  printf '%s' "$2" | awk -v key="\"$1\"" '
     BEGIN { RS = "\001" }
     {
       s = $0
@@ -53,9 +52,9 @@ esc() { printf '%s' "$1" | awk 'BEGIN { RS = "\001" } { gsub(/\\/, "\\\\"); gsub
 
 # ---------------------------------------------------------------- normalise the payload (one awk)
 # Sets SESSION CWD PROMPT COMMAND TOOL FILES STOP_ACTIVE, their JSON-escaped E_* twins, NOW and
-# KEY (the dedupe hash). Copilot sends tool arguments as a JSON *string* (toolArgs), which is
+# KEY (the dedupe hash). awk reads the payload straight from stdin. Copilot sends tool arguments as a JSON *string* (toolArgs), which is
 # decoded and searched first; Codex edits arrive as one apply_patch naming every file.
-eval "$(printf '%s' "$RAW" | awk -v ev="$EVENT" '
+eval "$(awk -v ev="$EVENT" '
   function getv(s, key,   p, found, out, n, i, c, d) {
     key = "\"" key "\""; found = 0
     while ((p = index(s, key)) > 0) {
@@ -78,6 +77,40 @@ eval "$(printf '%s' "$RAW" | awk -v ev="$EVENT" '
   function sq(v) { gsub(/\047/, "\047\\\047\047", v); return "\047" v "\047" }
   function je(v) { gsub(/\\/, "\\\\", v); gsub(/"/, "\\\"", v); gsub(/\t/, "\\t", v); gsub(/\r/, "", v); gsub(/\n/, "\\n", v); return v }
   function hash(s,   h, i) { h = 5381; for (i = 1; i <= length(s); i++) h = (h * 33 + index(" !#$%&()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[]^_`abcdefghijklmnopqrstuvwxyz{|}~", substr(s, i, 1))) % 2147483647; return h }
+  function has(set, w) { return w != "" && index(set, " " w " ") > 0 }
+  # codeask(prompt) : 1 = the person asks for a change to code. Only then does the prompt hook look
+  # at the story, its criteria, the plan and the role. It reads the first change verb and what
+  # follows it: "add a refund endpoint" is code, "write a story for the refund endpoint" is not, a
+  # question or a greeting is not. A wrong guess loses only a reminder: the gates themselves run on
+  # the edit (pre-edit, pre-shell), whatever the prompt said.
+  function codeask(p,   n, w, i, j, verb, strong, doc, code, noun, polite, ask) {
+    verb = " implement develop refactor add build change convert create delete enhance extend fix generate improve integrate make migrate modify optimise optimize patch port remove rename replace resolve rewrite scaffold update write "
+    strong = " implement develop refactor "
+    code = " class code component controller endpoint function method module service test tests "
+    doc = " acceptance adr adrs architecture backlog board branch brd bug bugs changelog comment comments commit criteria criterion design diagram doc docs document documentation documents email epic epics issue item letter list memory message note notes plan plans pr prd presentation readme release report requirement requirements review roadmap sprint standup stories story subtask summary table task tasks template ticket tickets "
+    noun = " a an any each last latest my no our run that the their this which your "
+    polite = " also and can could hello hey hi i just kindly lets like need now ok okay please to want we would you "
+    ask = " are describe did do does explain find how is list read review search show summarise summarize tell was what whats when where which who why "
+    p = tolower(p); gsub(/[^a-z0-9]+/, " ", p); sub(/^ /, "", p); n = split(p, w, " ")
+    i = 1; while (i <= n && has(polite, w[i])) i++
+    if (i <= n && has(ask, w[i])) return 0
+    if (w[i] == "code") return 1
+    for (; i <= n; i++) {
+      if (!has(verb, w[i]) || (i > 1 && has(noun, w[i-1]))) continue
+      if (has(strong, w[i])) return 1
+      for (j = i + 1; j <= n && j <= i + 6; j++) {
+        if (has(code, w[j]) && !has(doc, w[j+1])) return 1
+        if (has(doc, w[j]) || (w[j] ~ /^(pull|merge)$/ && w[j+1] ~ /^requests?$/)) {
+          if (w[j] ~ /^(bugs?|issue)$/ && w[i] ~ /^(fix|resolve|patch)$/) return 1
+          # a document first; code as well only when it is asked for next ("... and implement it")
+          for (j++; j <= n; j++) if (has(strong, w[j]) && (w[j-1] == "and" || w[j-1] == "then")) return 1
+          return 0
+        }
+      }
+      return 1
+    }
+    return 0
+  }
   BEGIN { RS = "\001" }
   {
     raw = $0; src = raw
@@ -154,6 +187,11 @@ eval "$(printf '%s' "$RAW" | awk -v ev="$EVENT" '
     }
     destr = (tolower(prompt) ~ /(delete|remove|wipe|erase|destroy|nuke|purge|trash|get rid of|blow away|clear out|clean out|drop|rm -|reset|force|truncate|format)/) ? 1 : 0
     print "RISKY=" risky; print "DESTR=" destr
+    if (ev == "prompt") {
+      print "CODEP=" codeask(prompt)
+      lp = tolower(prompt); sub(/^[ \t\r\n]+/, "", lp)
+      print "APPR=" ((lp ~ /^(approve (the )?plan|plan approved|\/approve-plan)/) ? 1 : 0)
+    }
     srand(); now = srand()
     ks = (ev == "stop") ? session : ""
     print "SESSION=" sq(session); print "CWD=" sq(cwd); print "PROMPT=" sq(prompt)
@@ -183,6 +221,27 @@ else GITDIR=$(git -C "$PROJECT" rev-parse --absolute-git-dir 2>/dev/null || echo
 SID=${SESSION:-nosession}
 EDITS="$GITDIR/aaid-edits"
 
+prompt_workflow() {  # WFN: the workflow the prompt runs (/name, /aidlc:name, "run the name workflow"), or ""
+  _w=$PROMPT; WFN=""
+  while :; do case "$_w" in [[:space:]]*) _w=${_w#?} ;; *) break ;; esac; done
+  case "$_w" in
+    /*) WFN=${_w#/}; WFN=${WFN%%[[:space:]]*}; WFN=${WFN#aidlc:} ;;
+    *[Rr]"un the "*[Ww]orkflow*) WFN=$(printf '%s' "$_w" | sed -n 's/.*[Rr]un the \([A-Za-z0-9-]*\) workflow.*/\1/p' | head -1) ;;
+  esac
+  case "$WFN" in *[!A-Za-z0-9-]*) WFN="" ;; esac
+  [ -n "$WFN" ] && [ -f "$PROJECT/.aidlc/workflows/$WFN.md" ] || WFN=""
+}
+
+log_edits() {  # the session's edit log: the stop gates read it
+  [ -d "$EDITS" ] || mkdir -p "$EDITS" 2>/dev/null
+  set -f; _ifs=$IFS; IFS='
+'
+  for f in $FILES; do abspath "$f"; printf '%s\n' "$AP" >> "$EDITS/$SID.txt" 2>/dev/null; done
+  IFS=$_ifs; set +f
+  [ -f "$EDITS/$SID.stopok" ] && rm -f "$EDITS/$SID.stopok"   # the next stop must check again
+  return 0
+}
+
 # ---------------------------------------------------------------- fast paths: nothing to check
 # Most hook calls concern nothing a guardrail looks at. They are answered here, before the
 # configuration is read or any guardrail process is started.
@@ -190,6 +249,19 @@ FAST=""
 case "$EVENT" in
   pre-shell) [ "$RISKY" = 1 ] || FAST=1 ;;                       # build, test, ls, cat, grep ...
   pre-mcp)   [ "${MCPV:-ask}" = allow ] && FAST=1 ;;             # get / list / search tools
+  post-edit) # Record the edit (built-ins). The files are checked together when the turn ends (stop).
+             # Without a git repository there is nowhere to record it: scan now (dispatch).
+             [ -n "$GITDIR" ] && { log_edits; FAST=1; } ;;
+  prompt)    # Each prompt check has its own case: a code change (story, criteria, plan, role), a
+             # workflow (role, next steps), "approve plan", a deleting verb (intent guard). A
+             # greeting, a question or a document concerns none of them.
+             prompt_workflow
+             case "$WFN" in
+               "") ;;
+               implement|plan-change|debug|fix-build) CODEP=1 ;;   # the workflows that lead to code
+               *) CODEP=0 ;;
+             esac
+             [ "${CODEP:-0}${APPR:-0}${DESTR:-0}$WFN" = 000 ] && FAST=1 ;;
   stop)      # Nothing edited this session, or nothing since the last clean stop.
              if [ ! -f "$EDITS/$SID.txt" ]; then FAST=1
              elif [ -f "$EDITS/$SID.stopok" ]; then FAST=1; fi ;;   # removed by every new edit
@@ -299,16 +371,6 @@ role_refuse() {  # role_refuse : DENY (enforce) or ASK (warn) with the role mess
   else ASK="[aidlc warn mode - roles are being adopted; approve to proceed]
 $AIDLC_ROLE_MSG"; fi
 }
-prompt_workflow() {  # WFN: the workflow the prompt runs (/name, /aidlc:name, "run the name workflow"), or ""
-  _w=$PROMPT; WFN=""
-  while :; do case "$_w" in [[:space:]]*) _w=${_w#?} ;; *) break ;; esac; done
-  case "$_w" in
-    /*) WFN=${_w#/}; WFN=${WFN%%[[:space:]]*}; WFN=${WFN#aidlc:} ;;
-    *[Ww]orkflow*) WFN=$(printf '%s' "$_w" | sed -n 's/.*[Rr]un the \([A-Za-z0-9-]*\) workflow.*/\1/p' | head -1) ;;
-  esac
-  case "$WFN" in *[!A-Za-z0-9-]*) WFN="" ;; esac
-  [ -n "$WFN" ] && [ -f "$PROJECT/.aidlc/workflows/$WFN.md" ] || WFN=""
-}
 role_prompt() {  # the workflow named in the prompt must be one this role runs
   aidlc_role "$PROJECT"; aidlc_role_scope
   append CTX "[aidlc role] Your role on this PC: $AIDLC_ROLE_SCOPE.${AIDLC_ROLE_NOTE:+ $AIDLC_ROLE_NOTE}"
@@ -380,10 +442,11 @@ dispatch() {
     prompt)
       canon_for ""
       [ "$DESTR" = 1 ] && aidlc_guard_on guard_intent && run intent-guard.sh "$CANON"
-      [ -z "$BLOCK" ] && aidlc_guard_on guard_story && plan_approval
-      prompt_workflow
-      [ -z "$BLOCK" ] && [ "$AIDLC_ROLE_MODE" != off ] && role_prompt
-      [ -z "$BLOCK" ] && aidlc_guard_on guard_prompt_context && prompt_context
+      [ -z "$BLOCK" ] && [ "$APPR" = 1 ] && aidlc_guard_on guard_story && plan_approval
+      # The role matters when a workflow runs or code is asked for; the story, its criteria and the
+      # plan only when code is asked for.
+      [ -z "$BLOCK" ] && [ "$CODEP$WFN" != 0 ] && [ "$AIDLC_ROLE_MODE" != off ] && role_prompt
+      [ -z "$BLOCK" ] && [ "$CODEP" = 1 ] && aidlc_guard_on guard_prompt_context && prompt_context
       [ -z "$BLOCK" ] && next_prompt
       [ -z "$BLOCK" ] && compact_prompt
       ;;
@@ -440,14 +503,7 @@ dispatch() {
       _ifs=$IFS; IFS=$NL
       for f in $FILES; do
         IFS=$_ifs; abspath "$f"
-        # Edit log (what track-edit.sh did, without the process): the stop gates read it.
-        if [ -n "$GITDIR" ]; then
-          [ -d "$EDITS" ] || mkdir -p "$EDITS" 2>/dev/null
-          printf '%s\n' "$AP" >> "$EDITS/$SID.txt" 2>/dev/null
-          [ -f "$EDITS/$SID.stopok" ] && rm -f "$EDITS/$SID.stopok"   # the next stop must check again
-        fi
-        # Security at edit time only where a secret or an injection can live. Everything is still
-        # scanned at commit (fixed point 3) and in CI (fixed point 4).
+        # Only reached without a git repository (no edit log, so no scan at the end of the turn).
         if aidlc_guard_on guard_security_edit && is_scannable "$AP"; then
           canon_for "$AP"; run security-check.sh "$CANON"
         fi
@@ -455,7 +511,11 @@ dispatch() {
     stop)
       canon_for ""
       aidlc_guard_on guard_doc && run doc-stop-gate.sh "$CANON"
-      aidlc_guard_on guard_quality && run quality-gate.sh "$CANON"
+      export AIDLC_EDITS_DIR="$EDITS"      # a worktree keeps it outside <project>/.git
+      if aidlc_guard_on guard_quality; then run quality-gate.sh "$CANON"
+      elif aidlc_guard_on guard_security_edit; then
+        AIDLC_SECURITY_ONLY=1; export AIDLC_SECURITY_ONLY; run quality-gate.sh "$CANON"
+      fi
       # Nothing owed: remember it, so the next stop without new edits is answered instantly.
       [ -z "$BLOCK" ] && [ -d "$EDITS" ] && : > "$EDITS/$SID.stopok"
       ;;

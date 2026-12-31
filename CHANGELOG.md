@@ -3,6 +3,26 @@
 All notable changes to aidlc. Versions follow [semver](https://semver.org): a project
 bumps its pinned version deliberately with `aidlc sync`.
 
+## Unreleased
+
+### Each gate runs only for its own case
+
+Every prompt, even "hi", was checked against the story, the plan and the role, which added seconds
+and tokens. Every gate stays on, but now runs only when it applies:
+
+- **Prompts:** the work item, acceptance criteria, plan and role are looked at only when the prompt
+  asks for a code change or runs `implement`, `plan-change`, `debug` or `fix-build`. Other workflows
+  get the role check and their next steps. A greeting, a question or a document request gets nothing.
+- **Edits:** unchanged rules, whatever the prompt said. They run in order and the first that fails
+  answers: role, work-item id, description, criteria, ready gate, plan gate.
+- **Security scan once per turn:** `guard_security_edit` now scans everything the agent edited at
+  the end of its turn, not after each edit. It still sends the agent back to fix a finding, runs
+  with `guard_quality: off` and in git worktrees, and commit and CI scan as before. A secret can
+  therefore be on disk until the turn ends.
+- **Faster hooks:** the dispatcher, the story gate and the security scan start far fewer processes.
+  The security scan's rules and findings are the same.
+- Existing projects get this with `aidlc sync`. No setting changes.
+
 ## 0.11.0 — git conventions you configure, checked everywhere; the engineering standard; CONTRIBUTING.md
 
 The branch and commit rules were written into the scripts: the prefixes were fixed, nothing
