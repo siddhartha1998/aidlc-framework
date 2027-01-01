@@ -4,6 +4,7 @@
 #   hand edits survive, and 'aidlc join' sets up a teammate's PC without touching project files.
 # usage: run-join.sh <framework-root>
 set -u
+. "$(dirname "$0")/no-tty.sh"   # 'aidlc join' asks on the terminal when there is one
 # Never touch this PC's real PATH, shell startup files or user variables from a test.
 export AIDLC_NO_PATH=1 AIDLC_PATH_WINDOWS=no
 FW=$(cd "$1" && pwd); A="$FW/bin/aidlc"
