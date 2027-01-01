@@ -129,6 +129,8 @@ printf '#!/bin/sh\ncase "$*" in "auth status"*) exit 0 ;; "api user"*) echo octo
 printf '#!/bin/sh\ncase "$*" in "auth status"*) exit 1 ;; esac\nexit 0\n' > "$B/glab"
 printf '#!/bin/sh\ncase "$*" in "account show --query"*) echo dev@example.com ;; "devops configure --list"*) printf "[defaults]\\norganization = https://dev.azure.com/imarkdevops\\n" ;; esac\nexit 0\n' > "$B/az"
 chmod +x "$B/gh" "$B/glab" "$B/az"
+# The answer must not depend on this PC's own Git settings (a fresh Linux has no credential helper).
+git -C "$T/gh" config credential.helper manager
 out=$(cd "$T/gh" && PATH="$B:$PATH" GITHUB_TOKEN=x sh "$A" connect . --check 2>&1 < /dev/null); rc=$?
 outhas "connect gh: signed in"        "$out" "gh signed in (octo)"
 outhas "connect gh: MCP registered"   "$out" "MCP server registered in .mcp.json"
