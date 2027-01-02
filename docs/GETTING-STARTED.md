@@ -42,12 +42,12 @@ chooses (your AI agent, your stack, your processes, your CI) and nothing else.
 
 ```powershell
 # Windows (PowerShell)  ->  %USERPROFILE%\.aidlc; `aidlc` then works in cmd, PowerShell and Git Bash
-irm https://raw.githubusercontent.com/siddhartha1998/aidlc-framework/v0.11.0/install.ps1 | iex
+irm https://raw.githubusercontent.com/siddhartha1998/aidlc-framework/v0.12.0/install.ps1 | iex
 ```
 
 ```sh
 # macOS / Linux / Git Bash  ->  ~/.aidlc; `aidlc` then works in bash and zsh (on Windows also cmd and PowerShell)
-curl -fsSL https://raw.githubusercontent.com/siddhartha1998/aidlc-framework/v0.11.0/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/siddhartha1998/aidlc-framework/v0.12.0/install.sh | sh
 ```
 
 Git uses your normal login. Maintainers who change the framework clone it in full instead
@@ -56,7 +56,7 @@ Git uses your normal login. Maintainers who change the framework clone it in ful
 ### A3. Check the `aidlc` command
 
 **Open a new terminal** (in VS Code: restart VS Code, its terminals keep the old PATH) and run
-`aidlc version`. It prints `0.11.0`.
+`aidlc version`. It prints `0.12.0`.
 
 How it works: the installer runs `aidlc path`, which puts the framework's `bin` folder on PATH:
 on Windows in your user PATH (cmd and PowerShell run `aidlc.cmd` from it, Git Bash runs the
@@ -353,11 +353,11 @@ pre-commit and CI all check them.
 When Platform releases a new version:
 
 ```sh
-git -C ~/.aidlc fetch --depth 1 origin v0.11.0 && git -C ~/.aidlc checkout -q FETCH_HEAD   # the new tag
+git -C ~/.aidlc fetch --depth 1 origin v0.12.0 && git -C ~/.aidlc checkout -q FETCH_HEAD   # the new tag
 cd path/to/your-project
 aidlc sync .              # refreshes .aidlc/ (engine, stacks, workflows) to the new version
 aidlc doctor .
-git add .aidlc && git commit -m "chore: aidlc 0.11.0"
+git add .aidlc && git commit -m "chore: aidlc 0.12.0"
 ```
 
 **Changing the setup** (add an agent, switch on a gate, change CI): the tech lead runs
