@@ -13,7 +13,7 @@ data, credentials and money unless its threat model says otherwise.
 
 | # | When | Binds | Skippable? |
 |---|---|---|---|
-| 1 | after every AI agent edit (`guard_security_edit`) | the agent | no |
+| 1 | the AI agent's edits, scanned at the end of its turn (`guard_security_edit`) | the agent | warns instead of blocking after one retry |
 | 2 | end of the agent's turn (`guard_quality`) | the agent | warns instead of blocking after one retry |
 | 3 | `git commit` (`.githooks/pre-commit`) | everyone | `--no-verify`, which the agent is denied; CI catches it anyway |
 | 4 | pull request (CI, required check) | everyone | **no** |

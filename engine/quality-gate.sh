@@ -8,7 +8,9 @@
 # WHY AT THE END OF THE TURN, NOT AFTER EVERY EDIT: formatting a half-written change is noise,
 # and a formatter can cost ~10s a run. The end of the turn is the last moment the agent still
 # holds the context to fix what it wrote; at commit time the developer would have to.
-# Security runs at BOTH points because a secret should not sit on disk for a whole turn.
+# Security runs here too, once for all the files of the turn: a scan after every edit cost seconds
+# per file. With guard_quality off and guard_security_edit on, the dispatcher sets
+# AIDLC_SECURITY_ONLY=1 and only the security standard is checked.
 #
 # Only the AGENT's edits are checked (the session log written by track-edit.sh). A developer's
 # hand edits are checked at commit and in CI, never here.
@@ -27,9 +29,10 @@ HOOKDIR=$(cd "$(dirname "$0")" && pwd)
 SID=$(printf '%s' "$PAYLOAD" | grep -o '"session_id"[[:space:]]*:[[:space:]]*"[^"]*"' | head -1 \
       | sed 's/.*:[[:space:]]*"//; s/"$//')
 [ -n "$SID" ] || SID=nosession
-LOG="$REPO/.git/aaid-edits/$SID.txt"
+EDITS=${AIDLC_EDITS_DIR:-$REPO/.git/aaid-edits}
+LOG="$EDITS/$SID.txt"
 [ -f "$LOG" ] || exit 0
-MARK="$REPO/.git/aaid-edits/$SID.checked"
+MARK="$EDITS/$SID.checked"
 REENTRY=no
 printf '%s' "$PAYLOAD" | grep -q '"stop_hook_active"[[:space:]]*:[[:space:]]*true' && REENTRY=yes
 
@@ -48,7 +51,9 @@ $1"; }
 # ---------------------------------------------------------------- security standard
 . "$HOOKDIR/aidlc-config.sh"; aidlc_load "$REPO"
 if SEC=$(printf '%s\n' "$FILES" | tr '\n' '\0' | xargs -0 sh "$HOOKDIR/security-check.sh" --files 2>&1); then :
-elif [ "$AIDLC_SECURITY_MODE" = enforce ]; then FAIL=yes
+elif [ "$AIDLC_SECURITY_MODE" = enforce ]; then FAIL=yes; SEC="$SEC
+For a secret: remove it, read it from configuration (environment, vault) and tell the developer the
+value must be ROTATED - it has been on disk and in this session."
 else SEC="$SEC
 (security_mode: warn in aidlc.yaml - reported, not blocking. Pre-commit and CI still enforce.)"; fi
 [ -n "$SEC" ] && add "$SEC"
@@ -63,7 +68,7 @@ svc_root() {  # nearest ancestor holding .git
     p=$(dirname "$d"); [ "$p" = "$d" ] && break; d="$p"
   done
 }
-ROOTS=$(printf '%s\n' "$FILES" | while IFS= read -r f; do svc_root "$f"; echo; done | sort -u | grep -v '^$')
+[ "${AIDLC_SECURITY_ONLY:-0}" = 1 ] && ROOTS="" || ROOTS=$(printf '%s\n' "$FILES" | while IFS= read -r f; do svc_root "$f"; echo; done | sort -u | grep -v '^$')
 
 OIFS=$IFS; NL='
 '

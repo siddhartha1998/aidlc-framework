@@ -125,7 +125,8 @@ check "qa runs implement: blocked"        '"decision":"block"' "$(prompt claude 
 check "qa: block says whose workflow"     "workflow for the dev role" "$(prompt claude '/implement 123')"
 check "qa runs test-plan: fine"           '!"decision":"block"' "$(prompt claude '/test-plan 123')"
 check "qa runs the router: fine"          '!"decision":"block"' "$(prompt claude '/aidlc')"
-check "qa: role reminder in context"      "Your role on this PC: QA" "$(prompt claude 'hello')"
+check "qa: role reminder on a code request" "Your role on this PC: QA" "$(prompt claude 'add the refund endpoint')"
+check "qa: no role reminder on a greeting" "!Your role on this PC" "$(prompt claude 'hello')"
 as dev
 check "dev runs write-adr: blocked"       '"decision":"block"' "$(prompt claude '/write-adr cache')"
 check "dev runs write-story: fine"        '!"decision":"block"' "$(prompt claude '/write-story 123')"

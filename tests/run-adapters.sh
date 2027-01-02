@@ -113,10 +113,12 @@ fresh; check "antigravity refused prompt is checked again" '"errorMessage"' "$(h
 rm -rf "$R/.git/aidlc-cache"
 fresh; check "antigravity prompt guidance injected" '"systemMessage":{"systemMessage":' "$(hook antigravity prompt "$(agp agB "add the refund endpoint")")"
 fresh; check "antigravity: next model call of the same turn passes" '{}' "$(hook antigravity prompt "$(agp agB "add the refund endpoint")")"
-fresh; check "antigravity: a new prompt is checked" '"injectSteps"' "$(hook antigravity prompt "$(agp agB "and the refund test")")"
+fresh; check "antigravity: a new prompt is checked" '"injectSteps"' "$(hook antigravity prompt "$(agp agB "add the refund test")")"
 printf 'const k = "AKIAIOSFODNN7EXAMPLE";\n' > "$R/src/cfg.ts"
-fresh; out=$(printf '{"toolCall":{"id":"t9","name":"write_file","args":{"Path":"%s/src/cfg.ts","Content":"x"}},"stepIdx":3,"result":"File written.","error":"","hookEventName":"PostToolUse","cwd":"%s","conversationId":"ag1"}' "$R" "$R" | CLAUDE_PROJECT_DIR="$R" sh "$H/aidlc-hook.sh" antigravity post-edit 2>&1)
-check "antigravity post-edit finding reaches the agent" '"overwriteResult":"File written.' "$out"; check "antigravity post-edit names the secret" 'AWS access key' "$out"
+fresh; rm -rf "$R/.git/aaid-edits"; out=$(printf '{"toolCall":{"id":"t9","name":"write_file","args":{"Path":"%s/src/cfg.ts","Content":"x"}},"stepIdx":3,"result":"File written.","error":"","hookEventName":"PostToolUse","cwd":"%s","conversationId":"ag1"}' "$R" "$R" | CLAUDE_PROJECT_DIR="$R" sh "$H/aidlc-hook.sh" antigravity post-edit 2>&1)
+check "antigravity post-edit only records" '!AWS access key' "$out"
+fresh; out=$(printf '{"executionNum":0,"terminationReason":"NO_TOOL_CALL","continuationActive":false,"hookEventName":"Stop","cwd":"%s","conversationId":"ag1"}' "$R" | CLAUDE_PROJECT_DIR="$R" sh "$H/aidlc-hook.sh" antigravity stop 2>&1)
+check "antigravity stop: the finding sends the agent back" '"decision":"continue"' "$out"; check "antigravity stop names the secret" 'AWS access key' "$out"
 rm -f "$R/src/cfg.ts"
 fresh; check "antigravity stop with nothing edited" '{}' "$(printf '{"executionNum":0,"terminationReason":"NO_TOOL_CALL","continuationActive":false,"hookEventName":"Stop","cwd":"%s","conversationId":"agZ"}' "$R" | CLAUDE_PROJECT_DIR="$R" sh "$H/aidlc-hook.sh" antigravity stop 2>&1)"
 

@@ -30,7 +30,7 @@ Two rules hold for every agent:
 | **pre-shell** (destructive guard) | ✔ allow/ask/deny | ✔ allow/ask/deny | ✔ ask → deny | ✔ allow/ask/deny | ✔ ask (CLI) / ask → deny (cloud) | ✔ ask → deny |
 | **pre-mcp** (board / repo MCP tools: reads pass, changes ask, deletes deny) | ✔ allow/ask/deny | ✔ allow/ask/deny (`call_mcp_tool` and `mcp_<server>_<tool>`) | ✔ deny; changes go to Codex's own approval | ✔ allow/ask/deny (`beforeMCPExecution`) | not registered (Copilot's own tool approval) | ✔ deny; changes go to Gemini's own confirmation |
 | MCP server config written by `init` (`connect: mcp` / `both`) | `.mcp.json` | `.agents/mcp_config.json` | `.codex/config.toml` `[mcp_servers]` | `.cursor/mcp.json` | `.mcp.json` (CLI and VS Code) | `.gemini/settings.json` `mcpServers` |
-| **post-edit** (security after edit) | ✔ feedback to the model | ✔ the finding is appended to the tool result | ✔ feedback | runs, but no feedback channel (the stop gate re-checks) | ✔ additional context | ✔ replaces the tool result with the finding |
+| **post-edit** (records the edit; the security scan runs at stop. Feedback is used only without a git repository) | ✔ feedback to the model | ✔ the finding is appended to the tool result | ✔ feedback | runs, but no feedback channel (the stop gate re-checks) | ✔ additional context | ✔ replaces the tool result with the finding |
 | **stop** (doc gate, quality gate) | ✔ keeps working | ✔ `decision: continue` | ✔ continuation prompt | ✔ `followup_message` | ✔ `decision: block` | ✔ retry with reason |
 | When the hook itself fails (crash, timeout, bad output) | blocks only on a deny | **fails open** (the action proceeds) | per Codex | per Cursor | per Copilot | per Gemini |
 | Trust step | none | trust the folder if `agy` asks (not documented for the CLI) | trust the project + `/hooks` | none | cloud: file must be on the default branch | approve fingerprinted hooks |
@@ -46,8 +46,8 @@ Two rules hold for every agent:
 | `pre-edit` | story-gate (per file; protected files) | `PreToolUse` `Edit\|Write\|MultiEdit\|NotebookEdit` | `PreToolUse` `^(write_file\|edit_file)$` | `PreToolUse` `^apply_patch$` | `preToolUse` `Write` | `preToolUse` `edit\|create` | `BeforeTool` `write_file\|replace` |
 | `pre-shell` | bash-guard | `PreToolUse` `Bash\|PowerShell` | `PreToolUse` `^run_command$` | `PreToolUse` `^Bash$` | `beforeShellExecution` | `preToolUse` `bash\|powershell` | `BeforeTool` `run_shell_command` |
 | `pre-mcp` | MCP tool check (built in): get/list/search pass, create/update/merge/run ask, delete deny | `PreToolUse` `mcp__.*` | `PreToolUse` `^(call_mcp_tool\|mcp_.*)$` | `PreToolUse` `^mcp__.*` | `beforeMCPExecution` | not registered | `BeforeTool` `mcp_.*` |
-| `post-edit` | edit log, security-check | `PostToolUse` (edit tools) | `PostToolUse` `^(write_file\|edit_file)$` | `PostToolUse` `^apply_patch$` | `afterFileEdit` | `postToolUse` `edit\|create` | `AfterTool` `write_file\|replace` |
-| `stop` | doc-stop-gate, quality-gate | `Stop` | `Stop` | `Stop` | `stop` | `agentStop` | `AfterAgent` |
+| `post-edit` | edit log | `PostToolUse` (edit tools) | `PostToolUse` `^(write_file\|edit_file)$` | `PostToolUse` `^apply_patch$` | `afterFileEdit` | `postToolUse` `edit\|create` | `AfterTool` `write_file\|replace` |
+| `stop` | doc-stop-gate, quality-gate (code standard, security-check) | `Stop` | `Stop` | `Stop` | `stop` | `agentStop` | `AfterAgent` |
 
 ## 3. Per agent
 
@@ -181,12 +181,12 @@ five-line summary of it, so the rules hold even when the skill is not loaded.
 - Copilot with Claude Code in the same project may list a skill twice (it reads both folders).
   Both copies are the same.
 
-**Token economy.** Tokens go on three things: the guidance repeated on every prompt, the agent
+**Token economy.** Tokens go on three things: the guidance added to prompts, the agent
 rediscovering the codebase in every session, and long answers. The framework cuts each one:
 
 | Where tokens go | What the framework does |
 |---|---|
-| The hook guidance on every prompt (~450 tokens) | `context_mode: compact`: in full once per session, then only its headlines while it is unchanged; paths relative to the project ([CONFIGURATION.md](CONFIGURATION.md)) |
+| The hook guidance on a prompt (~450 tokens) | only when the prompt asks for a code change or runs a workflow; then `context_mode: compact`: in full once per session, then only its headlines while it is unchanged; paths relative to the project ([CONFIGURATION.md](CONFIGURATION.md)) |
 | Exploring the code each session | `/map-codebase` writes `docs/codemap.md` (where things are). `AGENTS.md` tells the agent to read it and the project memory's *Gotchas* before exploring. `document-change` keeps the map current. |
 | Relearning the same lesson | `/remember` writes it to `docs/memory.md` once |
 | Rules nobody needs right now | skills and workflows load only when used; `AGENTS.md` keeps the short version |

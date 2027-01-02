@@ -63,6 +63,8 @@ section "git conventions: branch names (agent, pre-commit, CI) and commit messag
 run sh "$FW/tests/run-git-standard.sh" "$FW"
 section "already set up: init re-run keeps the setup, aidlc join for teammates"
 run sh "$FW/tests/run-join.sh" "$FW"
+section "prompt scope: each gate only for its own case; the edit gates whatever the prompt said"
+run sh "$FW/tests/run-prompt-scope.sh" "$FW"
 section "roles: per person, by file kind and workflow; pre-commit role check; aidlc role / join"
 run sh "$FW/tests/run-roles.sh" "$FW"
 section "token economy and skills: compact prompt guidance, code map, coding-discipline skill per agent"

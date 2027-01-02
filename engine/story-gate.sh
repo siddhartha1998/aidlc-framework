@@ -22,22 +22,26 @@
 
 set -u
 
-PAYLOAD=$(cat)
+PAYLOAD=""   # built-ins only: this runs before every code edit
+while IFS= read -r _l || [ -n "$_l" ]; do PAYLOAD="$PAYLOAD$_l"; done
 
 # First "file_path" only. In the hook payload file_path is the first key of tool_input, so
-# content inside old_string/new_string can never shadow it -- grep -o emits matches in order
-# and we take the head. [^"]* is safe because a Windows path escapes as \\, never \".
-RAW=$(printf '%s' "$PAYLOAD" \
-  | grep -o '"file_path"[[:space:]]*:[[:space:]]*"[^"]*"' \
-  | head -1 \
-  | sed 's/^"file_path"[[:space:]]*:[[:space:]]*"//; s/"$//')
-
-FILE=$(printf '%s' "$RAW" | tr '\\' '/' | tr -s '/')
+# content inside old_string/new_string can never shadow it -- the first match wins. Reading up to
+# the next quote is safe because a Windows path escapes as \\, never \".
+FILE=""; _r=$PAYLOAD
+while :; do
+  case "$_r" in *'"file_path"'*) _r=${_r#*'"file_path"'} ;; *) break ;; esac
+  _t=${_r#"${_r%%[![:space:]]*}"}
+  case "$_t" in :*) _t=${_t#:}; _t=${_t#"${_t%%[![:space:]]*}"} ;; *) continue ;; esac
+  case "$_t" in '"'*'"'*) _t=${_t#?}; FILE=${_t%%'"'*}; break ;; esac
+done
+case "$FILE" in *\\*|*//*) FILE=$(printf '%s' "$FILE" | tr '\\' '/' | tr -s '/') ;; esac
 
 # Per-project settings (source extensions, story location, gate mode) from the nearest aidlc.yaml.
-HOOKDIR=$(dirname "$0")
+case "$0" in */*) HOOKDIR=${0%/*} ;; *) HOOKDIR=. ;; esac
 . "$HOOKDIR/aidlc-config.sh"
-aidlc_load "$(dirname "$FILE")"
+aidlc_up "$FILE"; FILEDIR=$UP
+aidlc_load "$FILEDIR"
 
 allow() { exit 0; }
 
@@ -93,35 +97,33 @@ esac
 aidlc_is_source "$FILE" || allow
 
 # ---------------------------------------------------------------- locate the planning repo
-DIR=$(dirname "$FILE")
+DIR=$FILEDIR
 ROOT=""
 while [ "$DIR" != "/" ] && [ "$DIR" != "." ] && [ -n "$DIR" ]; do
   if [ -d "$DIR/$AIDLC_WORK_DIR" ]; then ROOT="$DIR"; break; fi
-  PARENT=$(dirname "$DIR")
+  aidlc_up "$DIR"; PARENT=$UP
   [ "$PARENT" = "$DIR" ] && break
   DIR="$PARENT"
 done
 
 # A developer without the planning repo cannot be gated by it. Say nothing rather than
 # blocking: an unexplained refusal teaches people to disable the hook.
-ROOT=$(aidlc_resolve_root "$ROOT")   # walk-up result, else aidlc.yaml planning_root
+[ -n "$ROOT" ] || ROOT=$AIDLC_PLANNING_ROOT   # walk-up result, else aidlc.yaml planning_root
 [ -z "$ROOT" ] && allow
 
-SERVICE_ROOT=$(dirname "$FILE")
+SERVICE_ROOT=$FILEDIR
 while [ "$SERVICE_ROOT" != "/" ] && [ -n "$SERVICE_ROOT" ]; do
   [ -d "$SERVICE_ROOT/.git" ] && break
-  PARENT=$(dirname "$SERVICE_ROOT")
+  aidlc_up "$SERVICE_ROOT"; PARENT=$UP
   [ "$PARENT" = "$SERVICE_ROOT" ] && break
   SERVICE_ROOT="$PARENT"
 done
 
 # ---------------------------------------------------------------- issue type
-HOOKDIR=$(dirname "$0")
 [ -f "$HOOKDIR/issue-type.sh" ] && . "$HOOKDIR/issue-type.sh" || allow
 
-BRANCH=$(git -C "$SERVICE_ROOT" symbolic-ref --short HEAD 2>/dev/null || git -C "$SERVICE_ROOT" rev-parse --abbrev-ref HEAD 2>/dev/null || echo "")
-
-STORY=$(printf '%s' "$BRANCH" | grep -o -E -i "${AIDLC_ID_REGEX:-[A-Za-z]+-[0-9]+(-[0-9]+)*}" | head -1 | tr 'a-z' 'A-Z')
+aidlc_branch "$SERVICE_ROOT"
+aidlc_id_in "$BRANCH"; STORY=$ID
 SRC="branch '$BRANCH'"
 
 # A declared exception (build fix, hotfix, spike) stands the gate down -- but only a dated,
@@ -131,7 +133,7 @@ case "$OVR_STATE" in
   id)     STORY="$OVR_ID"; SRC=".aaid-story" ;;
   exempt) exit 0 ;;
 esac
-OVR_NOTE=$(override_note)
+OVR_NOTE=""; [ "$OVR_STATE" = none ] || OVR_NOTE=$(override_note)
 
 # Resolve the type only once the id is known: the id is authoritative (BUG-0001 is a bug
 # on any branch) and the branch prefix is the fallback. Resolving earlier would answer
@@ -161,7 +163,9 @@ if [ "$NEEDS_DESC" = no ]; then
   exit 0
 fi
 
-HOWTO="How to proceed:
+# The checks below run in order and the first that fails answers: work-item id, description,
+# acceptance criteria, ready gate, and last the plan gate.
+howto() { HOWTO="How to proceed:
   1. Write the description:  $ROOT/$AIDLC_WORK_DIR/<ID>/$([ "$DESC_KIND" = bug ] && echo bug.md || echo story.md)
      Template:               $ROOT/$AIDLC_TEMPLATES_DIR/$([ "$DESC_KIND" = bug ] && echo bug-template.md || echo story-template.md)
      You may write it yourself -- it does not have to come from the BA.
@@ -170,9 +174,10 @@ HOWTO="How to proceed:
      $SERVICE_ROOT/.aaid-story and an expiry on line 2:  expires: YYYY-MM-DD
 $OVR_NOTE
 
-$TYPE_HELP"
+$TYPE_HELP"; }
 
 if [ -z "$STORY" ]; then
+  howto
   deny "Blocked by the task-description gate: this branch names no work item.
 
 Branch '$BRANCH' resolves to issue type $TYPE, which needs a description, but carries no id.
@@ -183,6 +188,7 @@ fi
 DESC=$(desc_path "$ROOT" "$DESC_KIND" "$STORY")
 
 if [ ! -f "$DESC" ]; then
+  howto
   deny "Blocked by the task-description gate: no description for $STORY (type $TYPE).
 
 Expected: $DESC
@@ -271,10 +277,13 @@ fi
 # it satisfies a presence check while leaving the code unspecified.
 # The -v filter drops the template's own example criteria. A story whose section 3 is still
 # <state>/<action>/<observable outcome> has been copied, not written, and constrains nothing.
-ACS=$(sed -n '/^##[[:space:]]*3[.]/,/^##[[:space:]]*4[.]/p' "$DESC" \
-      | grep -E '^[[:space:]]*-[[:space:]]+[*][*]AC-[0-9]+[*][*]' \
-      | grep -c -v -E '<[a-zA-Z ]+>' || true)
-ACS=${ACS:-0}
+# One pass over the story: "<criteria count> <readiness>" (the ready gate below uses the second).
+_st=$(awk '
+  !rs && match($0, /[*][*]Readiness[*][*][ \t]*[|][ \t]*`?/) {
+    rs = 1; r = substr($0, RSTART + RLENGTH); match(r, /^[A-Za-z_-]*/); r = tolower(substr(r, 1, RLENGTH)) }
+  /^##[ \t]*3[.]/, /^##[ \t]*4[.]/ { if (/^[ \t]*-[ \t]+[*][*]AC-[0-9]+[*][*]/ && !/<[a-zA-Z ]+>/) n++ }
+  END { print n + 0, r }' "$DESC")
+ACS=${_st%% *}; READY=${_st#* }; ACS=${ACS:-0}
 
 if [ "$ACS" -lt 1 ]; then
   deny "Blocked by the task-description gate: $STORY has no acceptance criteria.
@@ -291,7 +300,6 @@ fi
 # for the story's Readiness row to say `ready` - which /review-artifact sets only on a READY
 # verdict. Off by default: a project switches it on in aidlc.yaml once its BAs review stories.
 if [ "${AIDLC_READY_GATE:-off}" = on ]; then
-  READY=$(sed -n 's/^.*[*][*]Readiness[*][*][[:space:]]*|[[:space:]]*`\{0,1\}\([A-Za-z_-]*\).*$/\1/p' "$DESC" | head -1 | tr 'A-Z' 'a-z')
   if [ "$READY" != ready ]; then
     deny "Blocked by the ready gate: story $STORY is not reviewed as READY (Readiness: ${READY:-not set}).
 

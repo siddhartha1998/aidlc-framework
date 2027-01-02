@@ -48,7 +48,7 @@ intent-guard.sh  prompt-gate.sh   event: prompt
 story-gate.sh                     event: pre-edit   (per file)
 plan-gate.sh                      plan gate: sourced by story-gate, prompt-gate, work-item-check; --approve on the prompt "approve plan"
 bash-guard.sh                     event: pre-shell
-security-check.sh                 event: post-edit  (per file; the edit log is kept by the dispatcher)
+security-check.sh                 event: stop, through quality-gate.sh (post-edit only without a git repository)
 doc-stop-gate.sh quality-gate.sh  event: stop
 code-standard.sh                  format/lint per stack: used by quality-gate, pre-commit, CI
 security-check.sh                 also: --staged (pre-commit), --diff <ref> (CI), --files ...
@@ -127,8 +127,8 @@ never change a decision):
 | `pre-shell`, a command no guard acts on (`dotnet build`, `npm test`, `ls`, `git status`, `find` without `-delete`, `sed` without `-i`) | answered inside the parse: no config read, no guardrail process |
 | `pre-mcp` of a read tool (`get_*`, `list_*`, `search_*`) | answered inside the parse: the tool name decides; create/update/merge/run ask, delete is refused |
 | `pre-edit` of a non-source, non-protected file (docs, images, notes) | allowed without starting the story gate |
-| `post-edit` | the edit log is appended in-process; the security check runs only on source and config-like files (everything is still scanned at commit and in CI) |
-| `prompt` | the intent guard runs only when the prompt contains a deleting verb; the prompt reminder is cached until the branch, a story, the edit log or 10 minutes change |
+| `post-edit` | the edit log is appended in-process, nothing else: the files are scanned together at `stop` (and again at commit and in CI) |
+| `prompt` | a question, greeting or document request is answered inside the parse; the intent guard runs only when the prompt contains a deleting verb; the prompt reminder is cached until the branch, a story, the edit log or 10 minutes change |
 | `stop` | skipped entirely when the session edited nothing, or nothing since the last clean stop |
 | pre-commit | nothing staged → exits at once; only docs/images/lock files staged → skips formatters and linters (the security scan still runs) |
 
@@ -142,9 +142,9 @@ Every guardrail can be turned on or off per project in `aidlc.yaml` (the wizard 
 | `guard_intent` | refuse "delete the repo/database" style prompts | prompt | on |
 | `guard_story` | no acceptance criteria → no generated code | pre-edit, pre-shell writes | on |
 | `guard_protected` | the agent may not edit its own guardrails (`.aidlc/`, hooks, CI, `aidlc.yaml`) | pre-edit | on — cannot be switched off when any other guard is on |
-| `guard_prompt_context` | restate this branch's rules on every prompt | prompt | on |
+| `guard_prompt_context` | restate this branch's rules (story, criteria, plan) when the prompt asks for a code change | prompt | on |
 | `guard_doc` | feature document owed before the turn ends | stop | on |
-| `guard_security_edit` | security standard after every agent edit (fixed point 1) | post-edit | on |
+| `guard_security_edit` | security standard on the agent's edits, once at the end of its turn (fixed point 1); also when `guard_quality` is off | stop | on |
 | `guard_quality` | code + security standard at end of turn (fixed point 2) | stop | on |
 | `hook_pre_commit` | pre-commit: code + security standard (fixed point 3) | git | on |
 | `hook_commit_msg` | commit-msg: Conventional Commits + work-item id | git | on |

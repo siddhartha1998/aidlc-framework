@@ -45,7 +45,7 @@ The exact commands, paths and thresholds live in `aidlc.yaml`. Read it rather th
    rewrites, `--no-verify`, or database drops. Ask before `git push`, migrations, cloud CLIs or
    outbound network calls.
 7. **Stay inside the person's role.** With `role_mode` on, each person has a role (`aidlc role`
-   shows it, and each prompt restates it). Architect: everything. Developer: all but ADRs,
+   shows it, and a request for code restates it). Architect: everything. Developer: all but ADRs,
    designs, threat models and `aidlc.yaml`. QA: test code and documents. Ops: CI/CD and deployment files and documents. BA, PM: documents
    only. Outside the role, say what should change and who should change it. Do not route around
    it through another file or the shell ([docs/ROLES.md](docs/ROLES.md) in the framework).

@@ -28,7 +28,7 @@ Loader: `.aidlc/hooks/aidlc-config.sh` (`aidlc_load`). Variables are exported as
 | `security_mode` | `warn` · `enforce` | `enforce` | security-check (fixed points 1–2), quality-gate | `warn` reports findings without blocking the agent. Pre-commit and CI always enforce. |
 | `trace_mode` | `off` · `warn` · `enforce` | `warn` | trace-check, CI | AC → test case → test code. `enforce` fails the PR on any gap. |
 | `role_mode` | `off` · `warn` · `enforce` | `off` when missing (`init` writes `enforce` for a new repo, `warn` for an existing one) | aidlc-hook (edits, prompts), bash-guard, role-check (pre-commit and CI) | Per-person roles, chosen with `aidlc join` / `aidlc role` (git config `aidlc.role`, never committed). Architect: everything; dev: all but ADRs, designs, threat models, `aidlc.yaml`; qa: test code and documents; ops: CI/CD and deployment files and documents; ba, pm: documents only. [ROLES.md](ROLES.md) |
-| `context_mode` | `compact` · `full` | `compact` | aidlc-hook (prompts) | Token economy. `compact`: the prompt guidance (issue gate, role, next steps) is given in full once per session, then only its headline lines while it is unchanged, and in full again when it changes, on every 8th repeat and in a new session. Paths inside the project are relative. `full`: in full on every prompt. The hard gates do not depend on it. |
+| `context_mode` | `compact` · `full` | `compact` | aidlc-hook (prompts) | Token economy. `compact`: the prompt guidance (issue gate, role, next steps) is given in full once per session, then only its headline lines while it is unchanged, and in full again when it changes, on every 8th repeat and in a new session. Paths inside the project are relative. `full`: in full every time. Either way it is given only for a prompt that asks for a code change or runs a workflow. The hard gates do not depend on it. |
 | `architects` | git emails | the email of whoever ran `aidlc init` | the same | Who may take the architect role. Add people by PR. |
 | `ready_gate` | `on` · `off` | `off` when missing (`init` writes `on` with the BA process) | story-gate | Code only for a story whose **Readiness** row is `ready`, which `/review-artifact` sets only on a READY verdict. Honours `gate_mode`. |
 | `plan_gate` | `off` · `observe` · `warn` · `enforce` | `observe` when missing (`init` writes the `gate_mode` answer: `enforce` new, `observe` existing) | story-gate, prompt-gate, aidlc-hook (prompts), work-item-check, CI | The **implementation-plan gate**. Before writing code for a story, task, sub-task or bug, the agent writes `<work_dir>/<ID>/plan.md` (`/plan-change`): at least two options, each with its performance and scalability, the chosen approach, the files to change and the tests. The developer refines it in chat and approves it by typing `approve plan`. The prompt hook (never the agent) stamps **Plan approved by** and **Plan fingerprint** into the plan and records the approval in `.git/aidlc-plans/<ID>`. Code edits are refused until then, and afterwards are allowed only in the files section 4 lists. Any change to the plan withdraws the approval. CI checks that a pull request with code has an approved plan, unchanged since approval (a problem in `enforce`, a note otherwise). Needs `guard_story`. A developer's code and unit tests both wait for the plan. Test code written by QA (`aidlc role qa`) is not part of the plan and is allowed at any time. Research spikes, improvements and dated `.aaid-story` exemptions need no plan. Only a developer or architect approves when `role_mode` is on. |
@@ -185,12 +185,27 @@ Each value is `on` or `off`, and the wizard asks about every one. A missing key 
 | `guard_intent` | refuse prompts like "delete the whole repo / database" | prompt | on |
 | `guard_story` | no acceptance criteria (or bug symptom, or research question) → no generated source | pre-edit, shell writes | on |
 | `guard_protected` | the agent may not edit `.aidlc/`, `aidlc.yaml`, agent hook configs, `.githooks/`, CI files, `CODEOWNERS`, `.aaid-story` | pre-edit, pre-shell | on, and **forced on** while any other guard is on |
-| `guard_prompt_context` | restate the branch's work-item type, story status and next step on every prompt | prompt | on |
+| `guard_prompt_context` | restate the branch's work-item type, story and plan status and next step, **only when the prompt asks for a code change** (see below) | prompt | on |
 | `guard_doc` | the feature document must be newer than the feature code before the agent's turn ends | stop | on |
-| `guard_security_edit` | security standard after every agent edit (fixed point 1) | post-edit | on |
+| `guard_security_edit` | security standard on the agent's edits, once at the end of its turn (fixed point 1); also when `guard_quality` is off | stop | on |
 | `guard_quality` | code + security standard on the edited files at end of turn (fixed point 2) | stop | on |
 | `hook_pre_commit` | `.githooks/pre-commit`: code + security standard on staged files (fixed point 3) | git | on |
 | `hook_commit_msg` | `.githooks/commit-msg`: the commit standard (`commit_*` keys, §4) | git | on |
+
+**Each check runs only for its own case.** What a prompt asks for decides what the prompt hook does:
+
+| The prompt | What is checked |
+|---|---|
+| a greeting, a question, a document, story or board request | nothing |
+| asks for a code change ("implement 123", "add a refund endpoint"), or runs `implement`, `plan-change`, `debug` or `fix-build` | role, work item, acceptance criteria, plan |
+| runs another workflow (`/write-story`) | the role that runs it, and its next steps |
+| `approve plan` | the plan is validated and stamped |
+| contains a deleting verb | the intent guard |
+
+The prompt is recognised from its (English) wording, so a request can be missed. That costs only the
+reminder: the gates themselves run when the agent edits a source file, whatever the prompt said.
+There they run in order and the first that fails answers: role, work-item id, description,
+acceptance criteria, `ready_gate`, `plan_gate`.
 
 Example:
 
