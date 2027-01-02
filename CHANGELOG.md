@@ -3,7 +3,7 @@
 All notable changes to aidlc. Versions follow [semver](https://semver.org): a project
 bumps its pinned version deliberately with `aidlc sync`.
 
-## Unreleased
+## 0.12.0 — each gate runs only for its own case: faster prompts and edits, fewer tokens
 
 ### Each gate runs only for its own case
 
@@ -21,7 +21,18 @@ and tokens. Every gate stays on, but now runs only when it applies:
   therefore be on disk until the turn ends.
 - **Faster hooks:** the dispatcher, the story gate and the security scan start far fewer processes.
   The security scan's rules and findings are the same.
-- Existing projects get this with `aidlc sync`. No setting changes.
+
+### Tests pass on a fresh Linux machine
+
+- The join and init suites no longer wait for an answer when `tests/run-all.sh` is started from a
+  terminal (`tests/no-tty.sh`), and the connect suite no longer depends on the machine's own Git
+  credential helper.
+
+### Existing projects
+
+1. Update the framework on your PC to `v0.12.0`, then run `aidlc sync` in the project and commit
+   `.aidlc/`.
+2. No setting changes, and every gate that was on stays on.
 
 ## 0.11.0 — git conventions you configure, checked everywhere; the engineering standard; CONTRIBUTING.md
 
